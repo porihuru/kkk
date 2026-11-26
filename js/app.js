@@ -1235,21 +1235,48 @@
     unsaved = true;
     if (!DataService.isSharePoint()) { return; }
     recordOperation(announcement);
-    var payload = {}, tasks = [];
+    var payload = {}, tasks = [], reservedPaths = null;
+    function pdfPathKey(url) {
+      return String(url || "").replace(/^.*\/nafin\//i, "").replace(/^\/?nafin\//i, "").toLowerCase();
+    }
+    function isReserved(url) {
+      // An imported/public link may still be in use even without a file in this library.
+      // Build this index from the already-loaded lists only if a fallback name is needed.
+      if (!reservedPaths) {
+        reservedPaths = Object.create(null);
+        plannedLinks.concat(allLinks).forEach(function (item) {
+          if (item.URL) { reservedPaths[pdfPathKey(item.URL)] = true; }
+        });
+      }
+      return !!reservedPaths[pdfPathKey(url)];
+    }
     ["Category", "Garrison", "BidDate", "Remarks", "Sort", "Status", "OperationDate"].concat(PublicationWorkflow.fields).forEach(function (key) { payload[key] = announcement[key] || ""; });
     payload.ListKind = kind;
     links.forEach(function (link) {
       // Cached PDFs are for preview/ZIP; only files selected for this save need uploading.
       var file = selectedFiles[pdfKey(kind, link.ID)];
       if (file) {
+        var retryCheckIn = null;
         var uploadTask = function (ok, fail) {
-          DataService.uploadPdf(file, link.FileName || fileNameFromUrl(link.URL), function (result) {
+          var directory = link.URL.substring(0, link.URL.lastIndexOf("/") + 1);
+          function saved(result) {
             if (result && result.savedFileName) {
               link.FileName = result.savedFileName;
-              link.URL = link.URL.substring(0, link.URL.lastIndexOf("/") + 1) + result.savedFileName;
+              link.URL = directory + result.savedFileName;
             }
             ok();
-          }, fail, isResultWork(announcement) ? "結果PDF" : "公告PDF", itemFiscalYear(announcement), isAdditionWork(announcement));
+          }
+          function failed(request) {
+            // Once the bytes have been stored, retry that file's check-in, not a new upload.
+            if (request && request.retryCheckIn) { retryCheckIn = request.retryCheckIn; }
+            fail(request);
+          }
+          if (retryCheckIn) { retryCheckIn(saved, failed); }
+          else {
+            DataService.uploadPdf(file, link.FileName || fileNameFromUrl(link.URL), saved, failed,
+              isResultWork(announcement) ? "結果PDF" : "公告PDF", itemFiscalYear(announcement),
+              function (name) { return isReserved(directory + name); });
+          }
         };
         uploadTask.phase = "PDFアップロード・チェックイン確認中：" + (link.FileName || fileNameFromUrl(link.URL));
         tasks.push(uploadTask);

@@ -471,7 +471,7 @@
     });
   };
 
-  DataService.uploadPdf = function (file, fileName, success, error, purpose, fiscalYear, uniqueName) {
+  DataService.uploadPdf = function (file, fileName, success, error, purpose, fiscalYear, isReserved) {
     var folder = pdfFolder(fiscalYear || DataService.getFiscalYear());
     var label = purpose || "PDF";
     var valid = !!file && /\.pdf$/i.test(String(file.name || "")) && !(typeof file.size === "number" && file.size === 0);
@@ -493,17 +493,18 @@
       return;
     }
     if (global.Diagnostics) { global.Diagnostics.log("PDF-UPLOAD", label + "のアップロードを開始しました。", "File=" + fileName + " / Size=" + (typeof file.size === "number" ? file.size + " bytes" : "不明") + " / Folder=" + folder); }
-    var upload = uniqueName ? SP.uploadNewFile : SP.uploadFile;
-    upload(folder, fileName, file, function (result) {
+    // A deleted announcement may have left its PDF in this DB/year's library.
+    // Reserve a free name at save time, even for ordinary and result notices.
+    SP.uploadNewFile(folder, fileName, file, function (result) {
       fileName = result && result.savedFileName || fileName;
       if (global.Diagnostics) { global.Diagnostics.log("PDF-UPLOAD", label + "のアップロードに成功しました。", "File=" + fileName + " / Folder=" + folder); }
       if (success) { success(result); }
     }, function (request) {
-      var detail = pdfUploadFailureDetail(request, folder, fileName, file);
+      var detail = pdfUploadFailureDetail(request, folder, (request && request.savedFileName) || fileName, file);
       if (global.Diagnostics) { global.Diagnostics.error("PDF-UPLOAD", request && request.uploaded ? label + "はアップロード済みですが、チェックインを確認できませんでした。" : label + "をアップロードできませんでした。", detail); }
       if (global.ErrorNotice) { global.ErrorNotice.notify(request && request.uploaded ? label + "本体はアップロード済みですが、チェックインを確認できませんでした。変更は保持しています。右上の「診断」とSharePointの対象ファイルを確認してください。" : label + "をSharePointへ保存できませんでした。変更は保持しています。右上の「診断」で原因を確認し、「再保存」を押してください。"); }
       if (error) { error(request); }
-    });
+    }, isReserved);
   };
 
   DataService.readPdf = function (link, success, error, database) {

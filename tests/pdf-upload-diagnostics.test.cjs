@@ -68,7 +68,7 @@ function sharePointService(uploadError) {
       getCurrentUser(success) { success({ id: '7', name: '利用者', isAdmin: false }); },
       load(name, columns, success) { success([]); },
       checkFolder(folder, success) { checkedFolder = folder; success({ ServerRelativeUrl: '/sites/finance/' + folder }); },
-      uploadFile(folder, name, file, success, error) {
+      uploadNewFile(folder, name, file, success, error) {
         uploadedFolder = folder;
         if (uploadError) { error(uploadError); } else { success({}); }
       }

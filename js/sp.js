@@ -103,8 +103,8 @@
     return root;
   };
 
-  function getDigest(success, error) {
-    if (SP.digest && SP.digestExpire > new Date().getTime()) {
+  function getDigest(success, error, forceRefresh) {
+    if (!forceRefresh && SP.digest && SP.digestExpire > new Date().getTime()) {
       success(SP.digest);
       return;
     }
@@ -348,31 +348,109 @@
     }, error);
   };
 
-  // Additional notices must never overwrite a PDF already in the library.
-  SP.uploadNewFile = function (folderPath, fileName, file, success, error) {
-    var base = String(fileName || ""), number = 1;
+  // Probe just the candidate path. Links may be deleted while the file remains.
+  // Always use an atomic non-overwriting add: another user can win after the GET.
+  SP.uploadNewFile = function (folderPath, fileName, file, success, error, isReserved) {
+    var first = String(fileName || "").replace(/^\s+|\s+$/g, "");
+    var parts = /^(.*?)(?:_(\d+))?(\.pdf)$/i.exec(first);
+    var number = parts && parts[2] ? Number(parts[2]) : 1;
+    var attempts = 0, reads = 0;
+    function fail(reason) { if (error) { error(reason); } }
+    if (!parts || !parts[1] || /[\\/]/.test(first)) {
+      fail({status:400, statusText:"PDFの保存ファイル名を確認してください。"}); return;
+    }
     function attempt() {
-      var name = number === 1 ? base : base.replace(/\.pdf$/i, "_" + number + ".pdf");
+      var name = attempts === 0 ? first : parts[1] + "_" + number + parts[3];
+      attempts += 1;
       var url = SP.api + "/web/GetFolderByServerRelativeUrl('" + escapeTitle(folderPath) + "')/Files/getbyurl('" + escapeTitle(name) + "')?$select=Name";
       function next() {
-        number += 1;
-        if (number > 100) { if (error) { error({status:409, statusText:"同名PDFが多いため保存できません。品名を変更してください。"}); } return; }
+        if (attempts >= 100 || number >= 9007199254740991) {
+          fail({status:409, statusText:"同名PDFが多いため保存できません。品名を変更してください。"}); return;
+        }
+        number = Math.max(2, number + 1);
         attempt();
       }
-      request("GET", url, {"Accept":"application/json;odata=verbose", "Cache-Control":"no-cache"}, null, next, function (response) {
-        if (response.status !== 404) { if (error) { error(response); } return; }
-        SP.uploadFile(folderPath, name, file, function (result) {
-          result.savedFileName = name;
-          if (success) { success(result); }
-        }, function (failure) {
-          // Another user may have created the name after the existence check.
-          if (!failure.uploaded && (failure.status === 409 || failure.status === 423 || /-2130575257/.test(failure.responseText || ""))) { next(); return; }
-          if (error) { error(failure); }
+      function probe(found, missing, failed) {
+        request("GET", url + "&_=" + new Date().getTime() + "-" + (++reads), {"Accept":"application/json;odata=verbose", "Cache-Control":"no-cache"}, null, function (xhr) {
+          var body;
+          try { body = JSON.parse(xhr.responseText); } catch (ignore) {}
+          var item = body && (body.d || body);
+          if (!item || typeof item.Name !== "string" || item.Name.toLowerCase() !== name.toLowerCase()) {
+            failed({status:xhr.status, statusText:"同名PDFの確認応答を読み取れません。対象：" + name}); return;
+          }
+          found();
+        }, function (xhr) {
+          if (xhr.status === 404) { missing(); } else { failed(xhr); }
+        }, true);
+      }
+      // The UI checked the first candidate. Later suffixes must not reuse a
+      // linked URL with a missing physical file (or another pending form row).
+      if (attempts > 1 && typeof isReserved === "function" && isReserved(name)) { next(); return; }
+      probe(next, function () {
+        SP.uploadFile(folderPath, name, file, success, function (failure, stage) {
+          var status = failure.status;
+          var possibleCollision = status === 409 || status === 423 ||
+            ((status === 400 || status === 500) && /-2130575257|-2147024816|-2147024713|already exists|既に存在|すでに存在/i.test(failure.responseText || ""));
+          if (stage !== "add" || failure.uploaded || !possibleCollision) { fail(failure); return; }
+          // A generic conflict/lock is not proof of a duplicate. Keep the original
+          // failure unless the exact name is now present in the same folder.
+          probe(next, function () { fail(failure); }, function () { fail(failure); });
         }, false);
-      }, true);
+      }, fail);
     }
     attempt();
   };
+
+  var pdfStateSequence = 0;
+  // Once Files/add succeeds, retry only the check-in for this exact file. Do
+  // not send the binary a second time or allocate a different candidate.
+  function confirmPdfCheckIn(fileApi, folderPath, name, uploaded, success, error, retrying) {
+    function failed(stage, xhr, detail) {
+      var message = "PDFはアップロード済みですが、" + stage + "に失敗しました。ファイル：" + name;
+      if (global.Diagnostics) { global.Diagnostics.error("PDF-CHECKIN", message, folderPath + "/" + name); }
+      if (error) { error({
+        uploaded:true, savedFileName:name, stage:"checkin", status:xhr ? xhr.status : undefined,
+        statusText:message + " / " + (detail || (xhr && xhr.statusText) || "状態を確認できません"),
+        responseText:xhr && xhr.responseText || "",
+        retryCheckIn:function (ok, fail) { confirmPdfCheckIn(fileApi, folderPath, name, uploaded, ok, fail, true); }
+      }); }
+    }
+    function done() {
+      uploaded.savedFileName = name;
+      if (success) { success(uploaded); }
+    }
+    function readJson(xhr) { var data = JSON.parse(xhr.responseText); return data.d || data; }
+    function state(ready) {
+      request("GET", fileApi + "?$select=CheckOutType&_=" + new Date().getTime() + "-" + (++pdfStateSequence), {"Accept":"application/json;odata=verbose", "Cache-Control":"no-cache"}, null, function (xhr) {
+        var value;
+        try { value = readJson(xhr).CheckOutType; } catch (ignore) { failed("チェックアウト状態の確認", xhr); return; }
+        if (value !== 0 && value !== 1 && value !== 2) { failed("チェックアウト状態の確認", xhr); return; }
+        ready(value, xhr);
+      }, function (xhr) { failed("チェックアウト状態の確認", xhr); });
+    }
+    function verify(attempt) {
+      state(function (after, response) {
+        if (after !== 2) {
+          if (attempt < 4) { global.setTimeout(function () { verify(attempt + 1); }, attempt * 500); return; }
+          failed("チェックイン完了の確認", response, "CheckOutType=" + after + "（4回確認してもチェックアウト状態です）"); return;
+        }
+        if (global.Diagnostics) { global.Diagnostics.log("PDF-CHECKIN", "PDFをチェックインしました。", name); }
+        done();
+      });
+    }
+    state(function (checkout) {
+      if (checkout === 2) { done(); return; }
+      request("GET", fileApi + "/ListItemAllFields/ParentList?$select=EnableMinorVersions", {"Accept":"application/json;odata=verbose"}, null, function (xhr) {
+        var minor;
+        try { minor = readJson(xhr).EnableMinorVersions; } catch (ignore) { failed("バージョン設定の確認", xhr); return; }
+        if (typeof minor !== "boolean") { failed("バージョン設定の確認", xhr); return; }
+        getDigest(function (checkinDigest) {
+          request("POST", fileApi + "/CheckIn(comment='PDF upload',checkintype=" + (minor ? "0" : "1") + ")", {"Accept":"application/json;odata=verbose", "X-RequestDigest":checkinDigest}, null,
+            function () { verify(1); }, function (failure) { failed("自動チェックイン", failure); });
+        }, function (failure) { failed("チェックイン用認証情報の取得", failure); }, retrying);
+      }, function (failure) { failed("バージョン設定の確認", failure); });
+    });
+  }
 
   SP.uploadFile = function (folderPath, fileName, file, success, error, overwrite) {
     var rawFolder = String(folderPath || "").replace(/^\s+|\s+$/g, "");
@@ -395,45 +473,9 @@
       var reader = new FileReader();
       reader.onload = function () {
         var fileApi = SP.api + "/web/GetFolderByServerRelativeUrl('" + folder + "')/Files/getbyurl('" + name + "')";
-        var stateSequence = 0;
-        function failed(stage, xhr, detail) {
-          var message = "PDFはアップロード済みですが、" + stage + "に失敗しました。ファイル：" + rawName;
-          if (global.Diagnostics) { global.Diagnostics.error("PDF-CHECKIN", message, rawFolder + "/" + rawName); }
-          if (error) { error({uploaded: true, stage: "checkin", status: xhr ? xhr.status : undefined, statusText: message + " / " + (detail || (xhr && xhr.statusText) || "状態を確認できません"), responseText: xhr && xhr.responseText || ""}); }
-        }
-        function readJson(xhr) { var data = JSON.parse(xhr.responseText); return data.d || data; }
-        function state(ready) {
-          request("GET", fileApi + "?$select=CheckOutType&_=" + new Date().getTime() + "-" + (++stateSequence), {"Accept":"application/json;odata=verbose", "Cache-Control":"no-cache"}, null, function (xhr) {
-            var value;
-            try { value = readJson(xhr).CheckOutType; } catch (ignore) { failed("チェックアウト状態の確認", xhr); return; }
-            if (value !== 0 && value !== 1 && value !== 2) { failed("チェックアウト状態の確認", xhr); return; }
-            ready(value, xhr);
-          }, function (xhr) { failed("チェックアウト状態の確認", xhr); });
-        }
         request("POST", SP.api + "/web/GetFolderByServerRelativeUrl('" + folder + "')/Files/add(url='" + name + "',overwrite=" + (overwrite === false ? "false" : "true") + ")", { "Accept": "application/json;odata=verbose", "X-RequestDigest": digest, "Content-Type": "application/octet-stream" }, reader.result, function (uploaded) {
-          state(function (checkout) {
-            if (checkout === 2) { if (success) { success(uploaded); } return; }
-            request("GET", fileApi + "/ListItemAllFields/ParentList?$select=EnableMinorVersions", {"Accept":"application/json;odata=verbose"}, null, function (xhr) {
-              var minor;
-              try { minor = readJson(xhr).EnableMinorVersions; } catch (ignore) { failed("バージョン設定の確認", xhr); return; }
-              if (typeof minor !== "boolean") { failed("バージョン設定の確認", xhr); return; }
-              request("POST", fileApi + "/CheckIn(comment='PDF upload',checkintype=" + (minor ? "0" : "1") + ")", {"Accept":"application/json;odata=verbose", "X-RequestDigest":digest}, null, function () {
-                function verify(attempt) {
-                  state(function (after, response) {
-                    if (after !== 2) {
-                      if (attempt < 4) { global.setTimeout(function () { verify(attempt + 1); }, attempt * 500); return; }
-                      failed("チェックイン完了の確認", response, "CheckOutType=" + after + "（4回確認してもチェックアウト状態です）");
-                      return;
-                    }
-                    if (global.Diagnostics) { global.Diagnostics.log("PDF-CHECKIN", "PDFをチェックインしました。", rawName); }
-                    if (success) { success(uploaded); }
-                  });
-                }
-                verify(1);
-              }, function (failure) { failed("自動チェックイン", failure); });
-            }, function (failure) { failed("バージョン設定の確認", failure); });
-          });
-        }, error);
+          confirmPdfCheckIn(fileApi, rawFolder, rawName, uploaded, success, error, false);
+        }, function (xhr) { if (error) { error(xhr, "add"); } });
       };
       reader.onerror = function () {
         if (global.Diagnostics) {
