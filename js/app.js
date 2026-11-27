@@ -130,7 +130,8 @@
   var adminStorageKey = "kkk-admin-mode:" + (global.location ? global.location.pathname : "");
   var ADMIN_PASSWORD = "snk";
   var ALLOWED_CATEGORIES = ["NEW", "", "結果"];
-  var ALLOWED_GARRISONS = ["札幌", "真駒内", "丘珠", "北千歳", "南恵庭", "北恵庭", "東千歳", "静内", "幌別", "函館", "倶知安", "美唄", "岩見沢", "滝川", "上富良野", "留萌", "旭川", "名寄", "稚内", "遠軽", "美幌", "帯広", "鹿追", "釧路", "別海"];
+  var ALLOWED_GARRISONS = ["札幌", "真駒内", "丘珠", "北千歳", "南恵庭", "北恵庭", "東千歳", "静内", "幌別", "函館", "倶知安", "美唄", "岩見沢", "滝川", "上富良野", "留萌", "旭川", "名寄", "稚内", "遠軽", "美幌", "帯広", "鹿追", "釧路", "別海",
+    "札幌地本", "旭川地本", "帯広地本", "函館地本"];
   var REGISTRANT_STATUSES = ["公告登録", "内容修正", "入札終了登録", "結果登録"];
   var ALLOWED_STATUSES = REGISTRANT_STATUSES.concat(["公告反映済", "結果反映済", "公開待ち"]);
 

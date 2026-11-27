@@ -136,7 +136,7 @@
 
   HtmlExport.loadTemplate = function (success, error) {
     var request = new XMLHttpRequest();
-    request.open("GET", "config/koukoku.html", true);
+    request.open("GET", "config/koukoku.html?v=20261127-1", true);
     request.onreadystatechange = function () {
       if (request.readyState !== 4) {
         return;

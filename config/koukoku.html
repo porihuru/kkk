@@ -6,14 +6,15 @@
 	<title>R8年度入札公告一覧</title>
 	<script>// キーワード検索とリスト選択の両方でフィルタリング　問い合わせ：北部方面会計隊本部_CSM_WO_matutani
 		function filterTable() {
-			const keyword = document.getElementById("searchInput").value.toLowerCase(); // キーワード
-			const selectedValue = document.getElementById("searchInput2").value; // 選択したリスト値
-			const tableRows = document.getElementById("myTable").getElementsByTagName("tr"); // テーブル行
+			var keyword = document.getElementById("searchInput").value.toLowerCase(); // キーワード
+			var selectedValue = document.getElementById("searchInput2").value; // 選択した駐屯地・地本
+			var tableRows = document.getElementById("myTable").getElementsByTagName("tr"); // テーブル行
 
-			for (let i = 1; i < tableRows.length; i++) { // ヘッダー行を除く
-				const rowText = tableRows[i].textContent.toLowerCase(); // 行のテキスト（小文字化）
-				const matchesKeyword = rowText.indexOf(keyword) > -1; // キーワードが一致するか
-				const matchesSelection = selectedValue === "" || rowText.indexOf(selectedValue) > -1; // リスト値が一致するか
+			for (var i = 1; i < tableRows.length; i++) { // ヘッダー行を除く
+				var rowText = tableRows[i].textContent.toLowerCase();
+				var matchesKeyword = rowText.indexOf(keyword) > -1; // キーワードは従来どおり部分一致
+				var stationCell = tableRows[i].cells[1];
+				var matchesSelection = !selectedValue || (stationCell && stationCell.textContent.trim() === selectedValue);
 
 				// 両方の条件に一致する行を表示、それ以外を非表示
 				if (matchesKeyword && matchesSelection) {
@@ -102,6 +103,10 @@
 					<option value="鹿追">鹿追</option>
 					<option value="釧路">釧路</option>
 					<option value="別海">別海</option>
+					<option value="札幌地本">札幌地本</option>
+					<option value="旭川地本">旭川地本</option>
+					<option value="帯広地本">帯広地本</option>
+					<option value="函館地本">函館地本</option>
 				</select>
 			<br>
 				<!-- ■■■■■■日付■■■■■■ -->
