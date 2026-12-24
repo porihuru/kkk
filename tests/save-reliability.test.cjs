@@ -165,46 +165,195 @@ test('Ended announcements create one virtual result task and completed results d
   link.Type='結果';context.testVirtual.sync();assert.equal(context.testVirtual.items().length,0);
 });
 
-test('Result work button is visible to an ordinary user who did not post the source announcement', () => {
-  const elements={};
-  const context={document:{getElementById:id=>elements[id]||(elements[id]={style:{}}),getElementsByClassName:()=>[]},DataService:{canManageAnnouncement:()=>false,getPublicLinkUrl:value=>value,getPublicationConfig:()=>({endedUrl:'R8/4/end.pdf'})}};
-  vm.createContext(context);vm.runInContext(fs.readFileSync('js/publication-workflow.js','utf8'),context);
-  vm.runInContext(fs.readFileSync('js/app.js','utf8').replace('global.onload = start;', `global.testResultButton={setup:function(item,link){adminActive=false;plannedAnnouncements=[item];plannedLinks=[link];},render:function(item){renderList("planned",[item]);}};`),context);
-  const task={ID:'result-10',WorkType:'RESULT',SourceAnnouncementID:'10',Category:'結果',Garrison:'札幌',BidDate:'R8.10.6',Status:'結果作業',AuthorName:'未担当',_virtualResult:true};
-  const link={ID:'result-link-10-0',KokokuID:'result-10',Text:'米購入',URL:'R8/4/end.pdf',Type:'掲載終了'};
-  context.testResultButton.setup(task,link);context.testResultButton.render(task);
-  assert.match(elements['planned-announcement-list'].innerHTML,/result-work-button/);assert.match(elements['planned-announcement-list'].innerHTML,/結果作業/);
-});
-
-test('An ordinary user can save a virtual result task as the recorded result submitter', () => {
-  const elements={
-    'announcement-id':{value:'result-10'},'remarks-input':{value:'結果備考'},
-    'link-text-input-1':{value:'米購入'},'link-url-input-1':{value:'R8/be/081006-sap-n-bei_kk.pdf'},'pdf-file-input-1':{files:[{name:'result.pdf'}]}
+function resultContext({secondSource = false} = {}) {
+  let user;
+  const elements = {};
+  const el = id => elements[id] || (elements[id] = {value:'', files:[], style:{}, setAttribute() {}});
+  // As with an HTML file input, assigning an empty string drops the file selection.
+  Object.defineProperty(el('pdf-file-input-1'), 'value', {
+    get() { return this.files.length ? this.files[0].name : ''; },
+    set(value) { if (value === '') this.files = []; }
+  });
+  el('announcement-form').reset = () => {
+    for (const field of Object.values(elements)) field.value = '';
   };
-  const context={document:{getElementById:id=>elements[id]||(elements[id]={value:'',files:[]})},DataService:{getCurrentUser:()=>({id:'user-b',name:'利用者B'}),canManageAnnouncement:()=>false,isSharePoint:()=>false}};
-  vm.createContext(context);vm.runInContext(fs.readFileSync('js/publication-workflow.js','utf8'),context);
-  vm.runInContext(fs.readFileSync('js/app.js','utf8').replace('global.onload = start;', `clearForm=function(){resultWorkMode=false;};filterAnnouncements=function(){};global.testSaveResult={setup:function(source,task,link){activeFiscalYear="R8";allAnnouncements=[source];allLinks=[];plannedAnnouncements=[task];plannedLinks=[link];resultWorkMode=true;editingResultSourceId=source.ID;},save:saveResultWork,data:function(){return {items:plannedAnnouncements,links:plannedLinks,files:selectedPdfFiles};}};`),context);
-  const source={ID:'10',Garrison:'札幌',BidDate:'R8.10.6',Remarks:'元備考',PublicState:'掲載終了'};
-  const task={ID:'result-10',WorkType:'RESULT',SourceAnnouncementID:'10',WorkflowKey:'RESULT:10',_virtualResult:true};
-  const link={ID:'result-link-10-0',KokokuID:'result-10',Text:'米購入',URL:'R8/4/end.pdf',Type:'掲載終了',_virtualResult:true};
-  context.testSaveResult.setup(source,task,link);assert.equal(context.testSaveResult.save(),false);
-  const data=context.testSaveResult.data();assert.equal(data.items.length,1);assert.equal(data.items[0].AuthorId,'user-b');assert.equal(data.items[0].ResultSubmittedById,'user-b');assert.equal(data.items[0].Status,'結果登録');assert.equal(data.items[0].FiscalYear,'R8');
-  assert.equal(data.links[0].URL,'R8/be/081006-sap-n-bei_kk.pdf');assert.equal(data.links[0].Type,'結果');assert.equal(Object.keys(data.files).length,1);
+  const context = {
+    document: {getElementById:el, getElementsByClassName:()=>[]},
+    window: {confirm:()=>true},
+    setTimeout: fn => fn(),
+    FilenameGenerator: {generate: (options, ok) => ok({fileName:'081006-sap-n-bei.pdf'})},
+    DataService: {
+      getCurrentUser: () => user, isSharePoint: () => false, getPublicLinkUrl: url => url,
+      getPublicationConfig: () => ({endedUrl:'R8/4/end.pdf', pdfRoot:'R8/be'}),
+      operationMetadata: () => ({EditorId:user.id, EditorName:user.name}),
+      canManageAnnouncement: (item, kind, admin) => !!user && (admin || (kind === 'planned' && item.AuthorId === user.id))
+    }
+  };
+  vm.createContext(context);
+  vm.runInContext(fs.readFileSync('js/publication-workflow.js','utf8'), context);
+  vm.runInContext(fs.readFileSync('js/app.js','utf8').replace('global.onload = start;', `
+    activeFiscalYear = "R8";
+    filterAnnouncements = function () {};
+    global.api = {
+      state: listState, sync: syncVirtualResultWork, render: renderList, open: beginResultWork,
+      save: saveAnnouncement, remove: deleteAnnouncement, move: moveAnnouncement,
+      setAdmin: function (active) { adminActive = active; },
+      files: selectedPdfFiles
+    };`), context);
+  const api = context.api;
+  const published = api.state('published');
+  const source = {ID:'10', AuthorId:'A', AuthorName:'利用者A', Garrison:'札幌', BidDate:'R8.10.6', PublicState:'掲載終了'};
+  published.announcements.push(source);
+  published.links.push({ID:'20', KokokuID:'10', Text:'米購入', URL:'R8/be/original.pdf', Type:'公告'});
+  if (secondSource) {
+    published.announcements.push({...source, ID:'11'});
+    published.links.push({ID:'21', KokokuID:'11', Text:'小麦粉購入', URL:'R8/be/other.pdf', Type:'公告'});
+  }
+  api.sync();
+  const planned = api.state('planned');
+  const button = {getAttribute: key => key === 'data-id' ? planned.announcements[0].ID : 'planned'};
+  function login(id, admin = false) {
+    user = id === null ? null : {id, name:'利用者' + id};
+    api.setAdmin(admin);
+  }
+  function render() {
+    api.render('planned', planned.announcements);
+    return el('planned-announcement-list').innerHTML;
+  }
+  function openAndSelect(name) {
+    assert.match(render(), /result-work-button/);
+    api.open.call(button);
+    assert.equal(el('announcement-id').value, planned.announcements[0].ID);
+    assert.equal(el('link-text-input-1').readOnly, true);
+    const input = el('pdf-file-input-1');
+    assert.equal(input.disabled, false);
+    input.files = [{name}];
+    input.onchange();
+  }
+  return {api, el, planned, published, source, button, login, render, openAndSelect};
+}
+
+test('Any signed-in user can start result work and a different user can revise the saved result', () => {
+  const {api, planned, source, login, render, openAndSelect} = resultContext();
+  login('B');
+  openAndSelect('first.pdf');
+  api.save();
+  const task = planned.announcements[0];
+  assert.equal(task.AuthorId, 'B');
+  assert.equal(task.ResultSubmittedById, 'B');
+  assert.equal(task.SourceAnnouncementID, source.ID);
+  assert.equal(task.Status, '結果登録');
+  assert.equal(task.FiscalYear, 'R8');
+  assert.equal(planned.links[0].URL, 'R8/be/081006-sap-n-bei_kk.pdf');
+  assert.equal(planned.links[0].Type, '結果');
+  assert.equal(Object.keys(api.files).length, 1);
+  login('C');
+  openAndSelect('revised.pdf');
+  api.save();
+  assert.equal(planned.announcements.length, 1);
+  assert.equal(planned.announcements[0], task);
+  assert.equal(task.AuthorId, 'B');
+  assert.equal(task.EditorId, 'C');
+  assert.equal(task.ResultSubmittedById, 'C');
+  assert.equal(task.ResultSubmittedByName, '利用者C');
+  assert.ok(task.ResultSubmittedAt);
+  assert.equal(source.AuthorId, 'A');
+  assert.equal(source.PublicState, '掲載終了');
+  assert.match(render(), /利用者C.*利用者A/);
+  assert.equal(planned.links.length, 1);
+  assert.equal(Object.values(api.files)[0].name, 'revised.pdf');
 });
 
-test('Publishing a saved result overwrites its source announcement and removes the planned task', () => {
-  const elements={};
-  const context={document:{getElementById:id=>elements[id]||(elements[id]={style:{}})},DataService:{isSharePoint:()=>false}};
-  vm.createContext(context);vm.runInContext(fs.readFileSync('js/publication-workflow.js','utf8'),context);
-  vm.runInContext(fs.readFileSync('js/app.js','utf8').replace('global.onload = start;', `filterAnnouncements=function(){};clearForm=function(){};global.testPublishResult={setup:function(source,sourceLink,task,resultLink){adminActive=true;activeFiscalYear="R8";allAnnouncements=[source];allLinks=[sourceLink];plannedAnnouncements=[task];plannedLinks=[resultLink];},publish:publishResultWork,data:function(){return {published:allAnnouncements,publishedLinks:allLinks,planned:plannedAnnouncements,plannedLinks:plannedLinks};}};`),context);
-  const source={ID:'10',Category:'',PublicState:'掲載終了',Status:'公告反映済',BidDate:'R8.10.6',FiscalYear:'R8'};
-  const sourceLink={ID:'20',KokokuID:'10',Text:'米購入',URL:'R8/be/original.pdf',Type:'公告'};
-  const task={ID:'30',WorkType:'RESULT',SourceAnnouncementID:'10',Garrison:'札幌',BidDate:'R8.10.6',Remarks:'結果',ResultSubmittedById:'user-b',ResultSubmittedByName:'利用者B',ResultSubmittedAt:'2026-09-22T00:00:00Z'};
-  const resultLink={ID:'40',KokokuID:'30',Text:'米購入',FileName:'081006-sap-n-bei_kk.pdf',URL:'R8/be/081006-sap-n-bei_kk.pdf',Type:'結果',Sort:'1'};
-  context.testPublishResult.setup(source,sourceLink,task,resultLink);context.testPublishResult.publish(task);
-  const data=context.testPublishResult.data();
-  assert.equal(source.Category,'結果');assert.equal(source.PublicState,'結果掲載中');assert.equal(source.Status,'公開待ち');assert.equal(source.ResultSubmittedById,'user-b');
-  assert.equal(data.publishedLinks[0].URL,resultLink.URL);assert.equal(data.publishedLinks[0].Type,'結果');assert.equal(data.planned.length,0);assert.equal(data.plannedLinks.length,0);
+test('The original poster and an administrator retain access to result work', () => {
+  const {api, planned, source, login, openAndSelect} = resultContext();
+  login('A');
+  openAndSelect('original.pdf');
+  api.save();
+  assert.equal(planned.announcements[0].ResultSubmittedById, 'A');
+  login('D', true);
+  openAndSelect('corrected.pdf');
+  api.save();
+  assert.equal(planned.announcements[0].ResultSubmittedById, 'D');
+  assert.equal(source.AuthorId, 'A');
+});
+
+for (const missing of ['user', 'user ID', 'source']) {
+  test('Result work requires a valid ' + missing + ' at display, start and save time', () => {
+    const {api, el, planned, published, login, button, render, openAndSelect} = resultContext();
+    const task = planned.announcements[0];
+    function invalidate() {
+      if (missing === 'user') login(null);
+      else if (missing === 'user ID') login('');
+      else published.announcements.length = 0;
+    }
+    login('B');
+    const source = published.announcements[0];
+    invalidate();
+    assert.doesNotMatch(render(), /result-work-button/);
+    api.open.call(button);
+    assert.equal(el('announcement-id').value, '');
+    if (missing === 'source') published.announcements.push(source);
+    login('B');
+    openAndSelect('result.pdf');
+    invalidate();
+    api.save();
+    assert.equal(planned.announcements[0], task);
+    assert.equal(task._virtualResult, true);
+    assert.equal(planned.links[0].Type, '掲載終了');
+    assert.equal(Object.keys(api.files).length, 0);
+  });
+}
+
+test('Result work rejects a different source at save and clears the file when switching tasks', () => {
+  const {api, el, planned, login, openAndSelect} = resultContext({secondSource:true});
+  login('B');
+  openAndSelect('first.pdf');
+  const second = planned.announcements[1];
+  el('announcement-id').value = second.ID;
+  api.save();
+  assert.equal(planned.announcements.length, 2);
+  assert.ok(planned.announcements.every(task => task._virtualResult));
+  assert.equal(Object.keys(api.files).length, 0);
+
+  openAndSelect('different.pdf');
+  assert.equal(el('pdf-file-input-1').files.length, 1);
+  api.open.call({getAttribute:key => key === 'data-id' ? second.ID : 'planned'});
+  assert.equal(el('link-text-input-1').value, '小麦粉購入');
+  assert.equal(el('pdf-file-input-1').files.length, 0);
+  api.save();
+  assert.equal(planned.announcements[1], second);
+  assert.equal(second._virtualResult, true);
+  assert.equal(Object.keys(api.files).length, 0);
+});
+
+test('Only administrators can publish or delete a saved result task', () => {
+  const {api, source, planned, published, login, button, render, openAndSelect} = resultContext();
+  login('B');
+  openAndSelect('result.pdf');
+  api.save();
+  const task = planned.announcements[0], resultUrl = planned.links[0].URL;
+  for (const id of ['A', 'B', 'C']) {
+    login(id);
+    assert.doesNotMatch(render(), /publish-button|delete-button/);
+    api.remove.call(button);
+    api.move.call(button);
+    assert.equal(planned.announcements[0], task);
+    assert.equal(source.PublicState, '掲載終了');
+  }
+  login('D', true);
+  assert.match(render(), /result-work-button/);
+  assert.match(render(), /delete-button/);
+  assert.match(render(), /publish-button/);
+  api.move.call(button);
+  assert.equal(source.AuthorId, 'A');
+  assert.equal(source.Category, '結果');
+  assert.equal(source.PublicState, '結果掲載中');
+  assert.equal(source.Status, '公開待ち');
+  assert.equal(source.ResultSubmittedById, 'B');
+  assert.equal(published.links[0].URL, resultUrl);
+  assert.equal(published.links[0].Type, '結果');
+  assert.equal(planned.announcements.length, 0);
+  assert.equal(planned.links.length, 0);
 });
 
 test('Publication output contains only the selected working fiscal year', () => {

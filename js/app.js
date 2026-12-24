@@ -672,18 +672,14 @@
     return item && item.WorkType === "RESULT";
   }
 
-  function resultOriginalAuthor(task) {
-    return task && announcementById(task.SourceAnnouncementID, allAnnouncements);
-  }
-
-  function canEditResult(task) {
-    var source = resultOriginalAuthor(task);
-    var user = DataService.getCurrentUser();
-    return !!(source && user && (adminActive || (source.AuthorId && String(source.AuthorId) === String(user.id))));
+  // 結果の登録・修正はログイン中の全員が可能。本リストへの反映と削除は管理者のみ。
+  function editableResultSource(task, user) {
+    if (!isResultWork(task) || !task.SourceAnnouncementID || !user || !String(user.id || "").trim()) { return null; }
+    return announcementById(task.SourceAnnouncementID, allAnnouncements);
   }
 
   function canManageAnnouncement(item, kind, active) {
-    if (kind === "planned" && isResultWork(item)) { return canEditResult(item); }
+    if (kind === "planned" && isResultWork(item)) { return !!editableResultSource(item, DataService.getCurrentUser()); }
     return DataService.canManageAnnouncement(item, kind, active);
   }
 
@@ -1008,7 +1004,7 @@
       if (kind === "planned" && isAdditionWork(announcements[i])) {
         html.push('<button type="button" class="button button-small addition-work-button" data-id="' + escapeHtml(announcements[i].ID) + '">公告追加作業</button>');
       }
-      if (kind === "planned" && isResultWork(announcements[i]) && canEditResult(announcements[i])) {
+      if (kind === "planned" && isResultWork(announcements[i]) && canOperate) {
         html.push("<button type=\"button\" class=\"button button-small result-work-button\" data-id=\"" + escapeHtml(announcements[i].ID) + "\">結果作業</button>");
       }
       if (kind === "planned" && adminActive && !announcements[i]._virtualResult) {
@@ -1154,17 +1150,11 @@
     resetFilenameWork();
     if (workflowBusy || pendingSave) { return; }
     var task = announcementById(this.getAttribute("data-id"), plannedAnnouncements);
-    var source;
+    var source = editableResultSource(task, DataService.getCurrentUser());
     var links;
     var rowIndex;
-    if (!task || !isResultWork(task) || !DataService.getCurrentUser()) { return; }
-    if (!canEditResult(task)) {
-      byId("form-message").textContent = "この結果作業を修正できるのは元の公告の投稿者本人または管理者です。";
-      return;
-    }
-    source = announcementById(task.SourceAnnouncementID, allAnnouncements);
     if (!source) {
-      byId("form-message").textContent = "コピー元の公告が見つかりません。再読込してください。";
+      byId("form-message").textContent = "結果作業の対象またはログインユーザーを確認できません。再読込してください。";
       return;
     }
     if (!requireActiveFiscalYear(itemFiscalYear(source))) { return; }
@@ -1184,6 +1174,7 @@
     for (rowIndex = 0; rowIndex < PDF_ROW_COUNT; rowIndex += 1) {
       pdfInput("link-text-input", rowIndex).value = links.length > rowIndex ? links[rowIndex].Text : "";
       pdfInput("link-url-input", rowIndex).value = links.length > rowIndex ? links[rowIndex].URL : "";
+      pdfInput("pdf-file-input", rowIndex).value = "";
       pdfInput("pdf-file-input", rowIndex).disabled = rowIndex >= links.length;
       byId("pdf-file-clear-" + (rowIndex + 1)).className = rowIndex < links.length ? "button button-small button-secondary result-file-clear" : "button button-small button-secondary result-file-clear hidden";
     }
@@ -1311,24 +1302,20 @@
 
   function saveResultWork() {
     var task = announcementById(byId("announcement-id").value, plannedAnnouncements);
-    var source = announcementById(editingResultSourceId, allAnnouncements);
+    var currentUser = DataService.getCurrentUser();
+    var source = editableResultSource(task, currentUser);
     var links;
     var link;
     var file;
     var selectedFiles = {};
-    var currentUser = DataService.getCurrentUser();
     var now = new Date().toISOString();
     var i;
     var isNew;
-    if (!task || !source || !currentUser) {
-      byId("form-message").textContent = "結果作業の対象を確認できません。再読込してください。";
+    if (!source || String(source.ID) !== String(editingResultSourceId)) {
+      byId("form-message").textContent = "結果作業の対象またはログインユーザーを確認できません。再読込してください。";
       return false;
     }
     if (!requireActiveFiscalYear(itemFiscalYear(source))) { return false; }
-    if (!canEditResult(task)) {
-      byId("form-message").textContent = "この結果作業を保存できるのは元の公告の投稿者本人だけです。";
-      return false;
-    }
     links = linksFor(task.ID, plannedLinks);
     for (i = 0; i < links.length; i += 1) {
       file = pdfInput("pdf-file-input", i).files && pdfInput("pdf-file-input", i).files.length ? pdfInput("pdf-file-input", i).files[0] : null;
