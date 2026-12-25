@@ -303,6 +303,97 @@
     return /\.pdf$/i.test(String(file.name || "")) && !(typeof file.size === "number" && file.size === 0);
   }
 
+  // IE11 cannot assign a dropped FileList to input.files. Keep only the File
+  // on its own input, separately from the saved PDFs used by preview and ZIP.
+  function pdfFileAt(rowIndex) {
+    var input = pdfInput("pdf-file-input", rowIndex);
+    return input._selectedPdf || (input.files && input.files[0]) || null;
+  }
+
+  function showPdfSelection(rowIndex) {
+    var input = pdfInput("pdf-file-input", rowIndex);
+    var file = pdfFileAt(rowIndex);
+    var name = pdfInput("pdf-file-name", rowIndex);
+    var clear = pdfInput("pdf-file-clear", rowIndex);
+    name.textContent = file ? file.name : input.disabled ? "対象外" : "またはドロップ";
+    input.title = file ? file.name : input.disabled ? "対象外" : "クリックしてPDFを選択、またはこの行にドロップ";
+    clear.textContent = resultWorkMode ? "ファイル削除" : "選択解除";
+    setHidden(clear, input.disabled || (!resultWorkMode && !file));
+  }
+
+  function resetPdfSelection(rowIndex) {
+    var input = pdfInput("pdf-file-input", rowIndex);
+    input._selectedPdf = null;
+    input.value = "";
+    showPdfSelection(rowIndex);
+  }
+
+  function selectPdf(rowIndex, droppedFile) {
+    var input = pdfInput("pdf-file-input", rowIndex);
+    var file = droppedFile || (input.files && input.files[0]);
+    var message = byId("form-message");
+    if (file && !validPdfFile(file, resultWorkMode ? "結果PDF" : additionWorkMode ? "追加公告PDF" : "公告PDF")) {
+      if (!droppedFile) { input.value = ""; }
+      message.textContent = (rowIndex + 1) + "行目：読み込み可能な空でないPDFファイルを指定してください。";
+      return;
+    }
+    if (droppedFile) { input.value = ""; }
+    input._selectedPdf = file || null;
+    showPdfSelection(rowIndex);
+    unsaved = true;
+    formDirty = true;
+    message.textContent = (rowIndex + 1) + (file ? "行目のPDFを選択しました。" : "行目のPDFの選択を解除しました。");
+    if (resultWorkMode) { updateResultPdfLink(rowIndex); }
+    else { updatePdfLink(rowIndex); }
+  }
+
+  function isFileDrag(transfer) {
+    if (!transfer) { return false; }
+    var types = transfer.types;
+    if (transfer.files && transfer.files.length) { return true; }
+    // During dragover the FileList is normally protected until drop.
+    if (!types) { return false; }
+    return types.contains ? types.contains("Files") : Array.prototype.indexOf.call(types, "Files") >= 0;
+  }
+
+  function setupPdfDropGuard() {
+    function guard(event) {
+      if (event.defaultPrevented || !isFileDrag(event.dataTransfer)) { return; }
+      // Do not open a missed PDF in this tab or interfere with HTML imports.
+      if (event.target.id === "html-file" || event.target.id === "published-check-file") { return; }
+      event.preventDefault();
+      if (event.type === "dragover") { event.dataTransfer.dropEffect = "none"; }
+    }
+    document.addEventListener("dragover", guard);
+    document.addEventListener("drop", guard);
+  }
+
+  function setupPdfDrop(row, rowIndex) {
+    var input = pdfInput("pdf-file-input", rowIndex);
+    function available() { return !input.disabled && !workflowBusy && !pendingSave; }
+    row.ondragenter = row.ondragover = function (event) {
+      if (!isFileDrag(event.dataTransfer)) { return; }
+      event.preventDefault();
+      event.dataTransfer.dropEffect = available() ? "copy" : "none";
+      if (available()) { row.classList.add("pdf-drop-active"); }
+    };
+    row.ondragleave = function (event) {
+      if (!event.relatedTarget || !row.contains(event.relatedTarget)) { row.classList.remove("pdf-drop-active"); }
+    };
+    row.ondrop = function (event) {
+      row.classList.remove("pdf-drop-active");
+      if (!isFileDrag(event.dataTransfer)) { return; }
+      event.preventDefault();
+      if (!available()) { return; }
+      var files = event.dataTransfer.files;
+      if (!files || files.length !== 1) {
+        byId("form-message").textContent = "品目の行ごとにPDFを1ファイルずつドロップしてください。";
+        return;
+      }
+      selectPdf(rowIndex, files[0]);
+    };
+  }
+
   function updatePdfLink(rowIndex) {
     if (resultWorkMode) { return; }
     var title = pdfInput("link-text-input", rowIndex).value.trim();
@@ -319,9 +410,7 @@
     // Keep the stored destination when editing metadata without a replacement PDF.
     var editingId = byId("announcement-id").value;
     var existingLink = editingId ? linksFor(editingId, listState(editingList).links)[rowIndex] : null;
-    var replacementInput = pdfInput("pdf-file-input", rowIndex);
-    var replacementFile = replacementInput.files && replacementInput.files.length ? replacementInput.files[0] : null;
-    if (existingLink && existingLink.URL && !replacementFile) {
+    if (existingLink && existingLink.URL && !pdfFileAt(rowIndex)) {
       pdfInput("link-url-input", rowIndex).value = existingLink.URL;
       return;
     }
@@ -381,15 +470,13 @@
           if (event.keyCode === 13 || event.key === "Enter") { event.preventDefault(); commit(); }
         };
         input.onblur = function () { filenameComposing[rowIndex] = false; commit(); };
-        pdfInput("pdf-file-input", rowIndex).onchange = function () {
-          var file = this.files && this.files.length ? this.files[0] : null;
-          if (file && !validPdfFile(file, resultWorkMode ? "結果PDF" : "公告PDF")) {
-            byId("form-message").textContent = "選択したPDFを保存できません。右上の「診断」で内容を確認してください。";
-          }
-          if (resultWorkMode) { updateResultPdfLink(rowIndex); }
-          else { updatePdfLink(rowIndex); }
+        if (input.parentNode) { setupPdfDrop(input.parentNode, rowIndex); }
+        pdfInput("pdf-file-input", rowIndex).onchange = function () { selectPdf(rowIndex); };
+        pdfInput("pdf-file-clear", rowIndex).onclick = function () {
+          if (workflowBusy || pendingSave || pdfInput("pdf-file-input", rowIndex).disabled) { return; }
+          pdfInput("pdf-file-input", rowIndex).value = "";
+          selectPdf(rowIndex);
         };
-        byId("pdf-file-clear-" + (rowIndex + 1)).onclick = function () { clearResultPdf(rowIndex); };
       }(i));
     }
   }
@@ -437,15 +524,10 @@
   }
 
   function updateResultPdfLink(rowIndex) {
-    var input = pdfInput("pdf-file-input", rowIndex);
-    var file = input.files && input.files.length ? input.files[0] : null;
+    var file = pdfFileAt(rowIndex);
     var sequence = (filenameGenerationSequences[rowIndex] || 0) + 1;
     filenameGenerationSequences[rowIndex] = sequence;
     if (!file) { clearResultPdf(rowIndex); return; }
-    if (!validPdfFile(file, "結果PDF")) {
-      byId("form-message").textContent = "選択した結果PDFを保存できません。右上の「診断」で内容を確認してください。";
-      return;
-    }
     generatePdfName({ title: pdfInput("link-text-input", rowIndex).value, garrison: byId("garrison-input").value, category: "NEW", date: bidDateAsDate() }, function (result) {
       var name;
       if (sequence !== filenameGenerationSequences[rowIndex]) { return; }
@@ -454,7 +536,7 @@
       byId("form-message").textContent = "結果PDFを選択しました。";
     }, function () {
       if (sequence !== filenameGenerationSequences[rowIndex]) { return; }
-      input.value = "";
+      resetPdfSelection(rowIndex);
       byId("form-message").textContent = "結果PDFのファイル名を作成できません。";
     });
   }
@@ -462,7 +544,7 @@
   function clearResultPdf(rowIndex) {
     if (!resultWorkMode) { return; }
     filenameGenerationSequences[rowIndex] = (filenameGenerationSequences[rowIndex] || 0) + 1;
-    pdfInput("pdf-file-input", rowIndex).value = "";
+    resetPdfSelection(rowIndex);
     if (pdfInput("link-text-input", rowIndex).value) {
       var source = announcementById(editingResultSourceId, allAnnouncements);
       pdfInput("link-url-input", rowIndex).value = DataService.getPublicationConfig(source ? itemFiscalYear(source) : activeFiscalYear).endedUrl;
@@ -607,7 +689,7 @@
     var old = linksFor(task.ID, plannedLinks), rows = [], files = {}, user = DataService.getCurrentUser();
     for (var i = 0; i < PDF_ROW_COUNT; i += 1) {
       var text = pdfInput("link-text-input", i).value.trim(), url = pdfInput("link-url-input", i).value;
-      var input = pdfInput("pdf-file-input", i), file = input.files && input.files[0];
+      var file = pdfFileAt(i);
       if (!text && !file) { continue; }
       if (!text || !url || (!file && !(old[i] && old[i].URL === url)) || (file && !validPdfFile(file, "追加公告PDF"))) {
         byId("form-message").textContent = (i + 1) + "行目の追加する品名とPDFを確認してください。"; return false;
@@ -751,7 +833,7 @@
     }
   }
 
-  function setResultFormMode(active) {
+  function setResultFormMode(active, resultCount) {
     byId("announcement-form").setAttribute("data-metadata-locked", active ? "true" : "false");
     byId("addition-source-items").style.display = "none";
     byId("addition-source-items").innerHTML = "";
@@ -770,7 +852,8 @@
     byId("status-input").disabled = active;
     for (i = 0; i < PDF_ROW_COUNT; i += 1) {
       pdfInput("link-text-input", i).readOnly = active;
-      byId("pdf-file-clear-" + (i + 1)).className = active ? "button button-small button-secondary result-file-clear" : "button button-small button-secondary result-file-clear hidden";
+      pdfInput("pdf-file-input", i).disabled = active && i >= resultCount;
+      resetPdfSelection(i);
     }
     if (!active) { editingResultSourceId = ""; }
   }
@@ -1162,7 +1245,7 @@
     ensurePdfRows(links.length);
     editingList = "planned";
     editingResultSourceId = String(source.ID);
-    setResultFormMode(true);
+    setResultFormMode(true, links.length);
     byId("announcement-id").value = task.ID;
     byId("category-input").value = "結果";
     byId("garrison-input").value = source.Garrison;
@@ -1174,9 +1257,6 @@
     for (rowIndex = 0; rowIndex < PDF_ROW_COUNT; rowIndex += 1) {
       pdfInput("link-text-input", rowIndex).value = links.length > rowIndex ? links[rowIndex].Text : "";
       pdfInput("link-url-input", rowIndex).value = links.length > rowIndex ? links[rowIndex].URL : "";
-      pdfInput("pdf-file-input", rowIndex).value = "";
-      pdfInput("pdf-file-input", rowIndex).disabled = rowIndex >= links.length;
-      byId("pdf-file-clear-" + (rowIndex + 1)).className = rowIndex < links.length ? "button button-small button-secondary result-file-clear" : "button button-small button-secondary result-file-clear hidden";
     }
     byId("editor-title").innerHTML = "結果作業";
     byId("cancel-edit").className = "button button-secondary";
@@ -1192,8 +1272,6 @@
     formDirty = false;
     setResultFormMode(false);
     byId("announcement-form").reset();
-    var rowIndex;
-    for (rowIndex = 0; rowIndex < PDF_ROW_COUNT; rowIndex += 1) { pdfInput("pdf-file-input", rowIndex).disabled = false; }
     setDefaultBidDate();
     byId("announcement-id").value = "";
     updatePdfLinks();
@@ -1318,7 +1396,7 @@
     if (!requireActiveFiscalYear(itemFiscalYear(source))) { return false; }
     links = linksFor(task.ID, plannedLinks);
     for (i = 0; i < links.length; i += 1) {
-      file = pdfInput("pdf-file-input", i).files && pdfInput("pdf-file-input", i).files.length ? pdfInput("pdf-file-input", i).files[0] : null;
+      file = pdfFileAt(i);
       if (file && !validPdfFile(file, "結果PDF")) {
         byId("form-message").textContent = "選択した結果PDFを保存できません。右上の「診断」で内容を確認してください。";
         return false;
@@ -1362,7 +1440,7 @@
       plannedAnnouncements.unshift(task);
       links = links.map(function (oldLink, index) {
         var newLink = { ID: nextLinkId(plannedLinks), KokokuID: task.ID, Text: oldLink.Text, FileName: fileNameFromUrl(pdfInput("link-url-input", index).value), URL: pdfInput("link-url-input", index).value, Type: "結果", Sort: String(index + 1) };
-        file = pdfInput("pdf-file-input", index).files[0];
+        file = pdfFileAt(index);
         plannedLinks.push(newLink);
         if (file) {
           selectedFiles[pdfKey("planned", newLink.ID)] = file;
@@ -1385,7 +1463,7 @@
         links[i].URL = pdfInput("link-url-input", i).value;
         links[i].FileName = fileNameFromUrl(links[i].URL);
         links[i].Type = "結果";
-        file = pdfInput("pdf-file-input", i).files && pdfInput("pdf-file-input", i).files.length ? pdfInput("pdf-file-input", i).files[0] : null;
+        file = pdfFileAt(i);
         if (file) {
           selectedFiles[pdfKey("planned", links[i].ID)] = file;
           selectedPdfFiles[pdfKey("planned", links[i].ID)] = file;
@@ -1412,7 +1490,6 @@
     var selectedFiles = {};
     var text;
     var url;
-    var fileInput;
     var file;
     var link;
     var i;
@@ -1453,14 +1530,17 @@
     for (i = 0; i < PDF_ROW_COUNT; i += 1) {
       text = pdfInput("link-text-input", i).value.trim();
       url = pdfInput("link-url-input", i).value.trim();
+      file = pdfFileAt(i);
+      if (file && !text) {
+        byId("form-message").textContent = (i + 1) + "行目の品目を入力するか、PDFの選択を解除してください。";
+        return false;
+      }
       if (text && !url) {
         updatePdfLinks();
         byId("form-message").innerHTML = "PDFリンクを作成中です。少し待ってから保存してください。";
         return false;
       }
       if (text) {
-        fileInput = pdfInput("pdf-file-input", i);
-        file = fileInput.files && fileInput.files.length ? fileInput.files[0] : null;
         if (file && !validPdfFile(file, "公告PDF")) {
           byId("form-message").textContent = "選択した公告PDFを保存できません。右上の「診断」で内容を確認してください。";
           return false;
@@ -1470,7 +1550,7 @@
           byId("form-message").textContent = "保存済みPDFのリンクだけを変更できません。PDFを選び直してください。";
           return false;
         }
-        linkRecords.push({ rowIndex: i, text: text, url: url, originalLink: originalLink });
+        linkRecords.push({ file: file, text: text, url: url, originalLink: originalLink });
       }
     }
     if (!byId("date-input").value || !linkRecords.length) {
@@ -1513,8 +1593,7 @@
       if (!linkRecords[i].originalLink) {
         state.links.push(link);
       }
-      fileInput = pdfInput("pdf-file-input", linkRecords[i].rowIndex);
-      file = fileInput.files && fileInput.files.length ? fileInput.files[0] : null;
+      file = linkRecords[i].file;
       if (file) {
         selectedFiles[pdfKey(targetKind, link.ID)] = file;
         selectedPdfFiles[pdfKey(targetKind, link.ID)] = file;
@@ -2487,6 +2566,7 @@
     setAdminVisibility(false);
     setupDateInput();
     setupPdfFilename();
+    setupPdfDropGuard();
     setDefaultBidDate();
     updatePdfLinks();
     setupTableNavigation();

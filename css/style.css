@@ -429,7 +429,63 @@ h1 {
 .pdf-link-row .pdf-row-number { flex: 0 0 28px; }
 .pdf-link-row label { flex: 0 0 auto; }
 .pdf-link-row input { flex: 1 1 0px; }
-.pdf-link-row input[type="file"] { flex: 0 1 220px; }
+#pdf-editor-heading,
+.pdf-drop-hint { display: inline-block; margin: 0 12px 9px 0; }
+.pdf-drop-hint { font-size: 13px; }
+
+.pdf-link-row .pdf-drop-zone {
+  position: relative;
+  display: block;
+  flex: 0 1 272px;
+  min-width: 200px;
+}
+
+/* Keep the native file picker focusable and clickable over the full label. */
+#announcement-form .pdf-drop-zone input.pdf-file-input {
+  position: absolute;
+  top: 0;
+  left: 0;
+  height: 100%;
+  opacity: 0;
+  cursor: pointer;
+}
+
+.pdf-choice {
+  display: flex;
+  align-items: center;
+  min-height: 36px;
+  padding: 3px 8px 3px 3px;
+  border: 1px dashed #59828b;
+  border-radius: 4px;
+  background: #f4f9fa;
+  white-space: nowrap;
+}
+
+.pdf-browse {
+  flex: none;
+  padding: 4px 9px;
+  margin-right: 8px;
+  border-radius: 3px;
+  background: #246575;
+  color: #fff;
+}
+
+.pdf-file-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.pdf-file-input:focus + .pdf-choice,
+.pdf-link-row.pdf-drop-active { outline: 2px solid #147388; outline-offset: 2px; }
+.pdf-file-input:hover + .pdf-choice,
+.pdf-drop-active .pdf-choice { background: #d6f1f4; border-color: #147388; }
+.pdf-file-input:disabled { pointer-events: none; }
+.pdf-file-input:disabled + .pdf-choice { cursor: not-allowed; opacity: .55; border-style: solid; }
+.pdf-link-row .result-file-clear { flex: none; }
+
+@media screen {
+  [data-theme="dark"] .pdf-choice { background: #14232c; border-color: #719ca5; color: #e2e9ed; }
+  [data-theme="dark"] .pdf-file-input:hover + .pdf-choice,
+  [data-theme="dark"] .pdf-drop-active .pdf-choice { background: #234b58; }
+  [data-theme="dark"] .pdf-file-input:focus + .pdf-choice,
+  [data-theme="dark"] .pdf-link-row.pdf-drop-active { outline-color: #74d3e7; }
+}
 
 .pdf-row-number {
   color: #52636a;

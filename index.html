@@ -6,7 +6,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>入札公告管理</title>
   <script src="js/theme.js?v=20261011-1"></script>
-  <link rel="stylesheet" href="css/style.css?v=20261017-2">
+  <link rel="stylesheet" href="css/style.css?v=20261225-1">
 </head>
 <body>
   <button id="theme-toggle" class="theme-toggle" type="button" aria-label="ダークモード" aria-pressed="false" title="ダークモードに切り替え">
@@ -153,14 +153,17 @@
         <div id="addition-source-items" style="display:none;"></div>
         <div class="pdf-links-editor">
           <div id="pdf-editor-heading" class="pdf-links-heading">品目・PDFリンク</div>
+          <span class="pdf-drop-hint">PDFは該当する品目の行に1ファイルずつドラッグ＆ドロップできます。</span>
           <div class="pdf-link-row">
             <span class="pdf-row-number">1</span>
             <label for="link-text-input-1">品目</label>
             <input id="link-text-input-1" class="pdf-text-input" type="text">
             <label for="link-url-input-1">PDFリンク</label>
             <input id="link-url-input-1" class="pdf-url-input" type="text" placeholder="R8/be/example.pdf" readonly>
-            <label for="pdf-file-input-1">PDF</label>
-            <input id="pdf-file-input-1" class="pdf-file-input" type="file" accept="application/pdf">
+            <label class="pdf-drop-zone" for="pdf-file-input-1">
+              <input id="pdf-file-input-1" class="pdf-file-input" type="file" accept=".pdf,application/pdf">
+              <span class="pdf-choice"><span class="pdf-browse">PDFを選択</span><span class="pdf-file-name" id="pdf-file-name-1">またはドロップ</span></span>
+            </label>
             <button id="pdf-file-clear-1" type="button" class="button button-small button-secondary result-file-clear hidden" data-row="0">ファイル削除</button>
           </div>
           <div class="pdf-link-row">
@@ -169,8 +172,10 @@
             <input id="link-text-input-2" class="pdf-text-input" type="text">
             <label for="link-url-input-2">PDFリンク</label>
             <input id="link-url-input-2" class="pdf-url-input" type="text" placeholder="R8/be/example.pdf" readonly>
-            <label for="pdf-file-input-2">PDF</label>
-            <input id="pdf-file-input-2" class="pdf-file-input" type="file" accept="application/pdf">
+            <label class="pdf-drop-zone" for="pdf-file-input-2">
+              <input id="pdf-file-input-2" class="pdf-file-input" type="file" accept=".pdf,application/pdf">
+              <span class="pdf-choice"><span class="pdf-browse">PDFを選択</span><span class="pdf-file-name" id="pdf-file-name-2">またはドロップ</span></span>
+            </label>
             <button id="pdf-file-clear-2" type="button" class="button button-small button-secondary result-file-clear hidden" data-row="1">ファイル削除</button>
           </div>
           <div class="pdf-link-row">
@@ -179,8 +184,10 @@
             <input id="link-text-input-3" class="pdf-text-input" type="text">
             <label for="link-url-input-3">PDFリンク</label>
             <input id="link-url-input-3" class="pdf-url-input" type="text" placeholder="R8/be/example.pdf" readonly>
-            <label for="pdf-file-input-3">PDF</label>
-            <input id="pdf-file-input-3" class="pdf-file-input" type="file" accept="application/pdf">
+            <label class="pdf-drop-zone" for="pdf-file-input-3">
+              <input id="pdf-file-input-3" class="pdf-file-input" type="file" accept=".pdf,application/pdf">
+              <span class="pdf-choice"><span class="pdf-browse">PDFを選択</span><span class="pdf-file-name" id="pdf-file-name-3">またはドロップ</span></span>
+            </label>
             <button id="pdf-file-clear-3" type="button" class="button button-small button-secondary result-file-clear hidden" data-row="2">ファイル削除</button>
           </div>
           <div class="pdf-link-row">
@@ -189,8 +196,10 @@
             <input id="link-text-input-4" class="pdf-text-input" type="text">
             <label for="link-url-input-4">PDFリンク</label>
             <input id="link-url-input-4" class="pdf-url-input" type="text" placeholder="R8/be/example.pdf" readonly>
-            <label for="pdf-file-input-4">PDF</label>
-            <input id="pdf-file-input-4" class="pdf-file-input" type="file" accept="application/pdf">
+            <label class="pdf-drop-zone" for="pdf-file-input-4">
+              <input id="pdf-file-input-4" class="pdf-file-input" type="file" accept=".pdf,application/pdf">
+              <span class="pdf-choice"><span class="pdf-browse">PDFを選択</span><span class="pdf-file-name" id="pdf-file-name-4">またはドロップ</span></span>
+            </label>
             <button id="pdf-file-clear-4" type="button" class="button button-small button-secondary result-file-clear hidden" data-row="3">ファイル削除</button>
           </div>
           <div class="pdf-link-row">
@@ -199,8 +208,10 @@
             <input id="link-text-input-5" class="pdf-text-input" type="text">
             <label for="link-url-input-5">PDFリンク</label>
             <input id="link-url-input-5" class="pdf-url-input" type="text" placeholder="R8/be/example.pdf" readonly>
-            <label for="pdf-file-input-5">PDF</label>
-            <input id="pdf-file-input-5" class="pdf-file-input" type="file" accept="application/pdf">
+            <label class="pdf-drop-zone" for="pdf-file-input-5">
+              <input id="pdf-file-input-5" class="pdf-file-input" type="file" accept=".pdf,application/pdf">
+              <span class="pdf-choice"><span class="pdf-browse">PDFを選択</span><span class="pdf-file-name" id="pdf-file-name-5">またはドロップ</span></span>
+            </label>
             <button id="pdf-file-clear-5" type="button" class="button button-small button-secondary result-file-clear hidden" data-row="4">ファイル削除</button>
           </div>
           <button type="submit" class="button">保存</button>
@@ -366,7 +377,7 @@
   <script type="text/javascript" src="js/operation-history.js?v=20261009-3"></script>
   <script type="text/javascript" src="js/zip-preview.js?v=20261014-3"></script>
   <script type="text/javascript" src="js/calendar-picker.js?v=20261014-2"></script>
-  <script type="text/javascript" src="js/app.js?v=20261224-1"></script>
+  <script type="text/javascript" src="js/app.js?v=20261225-1"></script>
 </body>
 </html>
 
