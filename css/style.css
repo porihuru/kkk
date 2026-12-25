@@ -696,6 +696,18 @@ h2 {
   font: inherit;
 }
 
+@media screen {
+  [data-theme="dark"] .toolbar label[for="search-input"],
+  [data-theme="dark"] .toolbar label[for="published-search"],
+  [data-theme="dark"] .toolbar input[type="text"] {
+    color: #fff;
+    caret-color: #fff;
+  }
+  [data-theme="dark"] .toolbar input[type="text"]::placeholder { color: #e2e9ed; }
+  /* IE11 ignores a selector list containing the standard ::placeholder. */
+  [data-theme="dark"] .toolbar input[type="text"]:-ms-input-placeholder { color: #e2e9ed; }
+}
+
 .export-button {
   margin-left: 8px;
   padding: 8px 10px;
