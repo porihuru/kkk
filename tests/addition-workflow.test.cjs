@@ -3,20 +3,23 @@ const src=fs.readFileSync(path.join(__dirname,'../js/app.js'),'utf8');
 function setup(){
  const elements={}, source={ID:'50',Garrison:'札幌',BidDate:'R8.10.26',Remarks:'元の備考',PublicState:'公告掲載中'}, original={ID:'100',KokokuID:'50',Text:'元公告',URL:'R8/be/original.pdf',Sort:'1'};
  const c={adminActive:true,workflowBusy:false,pendingSave:null,plannedAnnouncements:[],plannedLinks:[],allAnnouncements:[source],allLinks:[original],selectedPdfFiles:{},PDF_ROW_COUNT:5,filenameComposing:[],filenameDirty:[],filenamePending:[],
- DataService:{getCurrentUser:()=>({id:'7',name:'担当者'}),isSharePoint:()=>false},
+ DataService:{getCurrentUser:()=>({id:'7',name:'担当者'}),isSharePoint:()=>false,
+   operationMetadata:()=>({EditorId:'7',EditorName:'担当者',OperationDate:'2026-10-20T02:03:04Z'}),
+   checkAnnouncementVersion:(item,ok)=>ok()},
  PublicationWorkflow:{state:x=>x.PublicState||'公告掲載中',fields:[]},
  announcementById:(id,rows)=>rows.find(x=>String(x.ID)===String(id)),
  linksFor:(id,rows)=>rows.filter(x=>String(x.KokokuID)===String(id)),
  itemFiscalYear:()=> 'R8',requireActiveFiscalYear:()=>true,
  nextId:rows=>String(Math.max(0,...rows.map(x=>Number(x.ID)))+1),
  nextLinkId:rows=>String(Math.max(0,...rows.map(x=>Number(x.ID)))+1),
- operationDateText:()=> 'now',byId:id=>elements[id]||(elements[id]={value:'',textContent:''}),
+ byId:id=>elements[id]||(elements[id]={value:'',textContent:''}),
  pdfKey:(kind,id)=>kind+':'+id,clearForm(){},filterAnnouncements(){},
  fileNameFromUrl:url=>url.split('/').pop(),validPdfFile:()=>true,
  pdfInput:(id,i)=>elements[id+i]||(elements[id+i]={value:'',files:[]}),
  persistAnnouncement(...args){c.persisted=args;}};
  vm.createContext(c);
- ['normalizeStatus','isAdditionWork','canEditAddition','createAdditionWork','saveAdditionWork','publishAdditionWork'].forEach(name=>{
+ ['recordOperation','applyLocalChange','checkVersionTask','commitNoticeTask','publishWorkTasks','pdfFileAt',
+  'normalizeStatus','isAdditionWork','canEditAddition','createAdditionWork','saveAdditionWork','publishAdditionWork'].forEach(name=>{
  const start=src.indexOf('  function '+name+'('),end=src.indexOf('\n  function ',start+1);
  vm.runInContext(src.slice(start,end),c);});
  c.create=()=>c.createAdditionWork.call({getAttribute:()=> '50'});
@@ -26,6 +29,7 @@ test('admin-only task creation and duplicate prevention',()=>{
  const {c}=setup();c.adminActive=false;c.create();assert.equal(c.plannedAnnouncements.length,0);
  c.adminActive=true;c.create();c.create();assert.equal(c.plannedAnnouncements.length,1);
  assert.equal(c.plannedAnnouncements[0].SourceAnnouncementID,'50');assert.equal(c.allLinks.length,1);
+ assert.equal(c.plannedAnnouncements[0].EditorName,'担当者');
 });
 test('unclaimed task available to user; submitted task restricted to submitter',()=>{
  const {c}=setup();c.adminActive=false;
@@ -63,11 +67,12 @@ test('SharePoint publication reassigns only added links and leaves original link
  const {c,source,original}=setup();c.create();const task=c.plannedAnnouncements[0];task.Status='公告追加登録';
  c.plannedLinks.push({ID:'101',Id:101,KokokuID:task.ID,Text:'追加',URL:'R8/be/add.pdf'});
  const calls=[];c.DataService.isSharePoint=()=>true;
- c.DataService.update=(kind,id,data,ok)=>{calls.push({kind,id,data});ok();};
+ c.DataService.update=(kind,id,data,ok)=>{calls.push({kind,id,data});ok({}, {EditorId:'9',EditorName:'管理者',OperationDate:'2026-10-20T08:01:21Z'});};
  c.DataService.remove=(kind,id,ok)=>{calls.push({kind,id,remove:true});ok();};
  c.runSave=(tasks,done)=>{let i=0;function next(){if(i===tasks.length){done();return;}tasks[i++](next,e=>{throw Error(e);});}next();};
  c.publishAdditionWork(task);
  assert.equal(calls.length,3);assert.equal(calls[0].id,101);assert.equal(calls[0].data.KokokuID,'50');
  assert.ok(!calls.some(x=>x.kind==='links'&&(x.remove||String(x.id)===original.ID)));
  assert.equal(c.allLinks.length,2);assert.equal(source.Status,'公開待ち');
+ assert.equal(source.EditorName,'管理者');assert.equal(source.OperationDate,'2026-10-20T08:01:21Z');
 });

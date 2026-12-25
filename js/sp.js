@@ -273,7 +273,8 @@
             try {
               result = JSON.parse(xhr.responseText).d;
               normalize(result, currentSchema);
-              if (result.__metadata) { etags[listName + ":" + result.Id] = result.__metadata.etag; }
+              var tag = (result.__metadata && result.__metadata.etag) || (xhr.getResponseHeader && xhr.getResponseHeader("ETag"));
+              if (tag) { etags[listName + ":" + result.Id] = tag; }
               success(result);
             } catch (exception) {
               if (global.Diagnostics) {
@@ -284,6 +285,23 @@
           }, error);
         }, error);
       }, error);
+    }, error);
+  };
+
+  // The notice is committed last, after its links. Reject stale editors before
+  // touching any link, and still use the ORIGINAL ETag on the final MERGE.
+  SP.checkVersion = function (listName, itemId, success, error) {
+    var expected = etags[listName + ":" + itemId];
+    if (!expected) { error({status:409, responseText:"競合確認情報がありません。再読込してください。"}); return; }
+    var url = SP.api + "/web/lists/getbytitle('" + escapeTitle(listName) + "')/items(" + itemId + ")?$select=Id";
+    request("GET", url, { "Accept": "application/json;odata=verbose", "Cache-Control": "no-cache", "Pragma": "no-cache" }, null, function (xhr) {
+      var actual, data;
+      try {
+        data = JSON.parse(xhr.responseText).d;
+        actual = (data.__metadata && data.__metadata.etag) || (xhr.getResponseHeader && xhr.getResponseHeader("ETag"));
+      } catch (ignore) { error(xhr); return; }
+      if (actual !== expected) { error({status:412, responseText:"公告が更新されています。再読込してください。"}); return; }
+      success();
     }, error);
   };
 

@@ -87,24 +87,74 @@ test('Moving a new announcement waits for ZIP success before publication; ZIP fa
   const elements = {};
   let zipSuccess, zipFailure;
   const context = { Blob, navigator:{msSaveBlob:()=>{}}, document:{getElementById:id=>elements[id]||(elements[id]={style:{}})},
-    DataService:{getDatabase:()=> 'OP',loadPublicationDatabases:(snapshots,ok)=>ok([snapshots.OP]),isSharePoint:()=>false,getPublicHtmlPath:()=> 'nafin/R8open.html',getPublicHtmlFileName:()=> 'R8open.html',getPublicationConfig:()=>({endedUrl:'R8/4/end.pdf'})},
-    ZipPreview:{open:(name,files,full,yes)=>yes()}, HtmlExport:{create:()=>'<html></html>'}, ZipExport:{create:(files,ok,fail)=>{assert.equal(files[0].name,'R8open.html');zipSuccess=ok;zipFailure=fail;}} };
+    DataService:{getDatabase:()=> 'OP',loadPublicationDatabases:(snapshots,ok)=>ok([snapshots.OP]),isSharePoint:()=>false,getPublicHtmlPath:()=> 'nafin/R8open.html',getPublicHtmlFileName:()=> 'R8open.html',getPublicationConfig:()=>({endedUrl:'R8/4/end.pdf'}),
+      operationMetadata:()=>({EditorId:'2',OperationDate:'2026-10-02T01:02:03Z'})},
+    ZipPreview:{open:(name,files,full,yes)=>yes()}, HtmlExport:{create:()=>'<html></html>'}, ZipExport:{create:(files,ok,fail)=>{assert.equal(files[0].name,'nafin/R8open.html');zipSuccess=ok;zipFailure=fail;}} };
   vm.createContext(context);vm.runInContext(fs.readFileSync('js/publication-workflow.js','utf8'),context);
   vm.runInContext(fs.readFileSync('js/app.js','utf8').replace('global.onload = start;', `global.testFlow = { move: moveAnnouncement, zip: exportZip, setup: function(item) { adminActive=true; activeFiscalYear="R8"; filterAnnouncements=function(){}; plannedAnnouncements=[item]; plannedLinks=[{ID:'1',KokokuID:item.ID,Text:'PDF',URL:'R8/op/a.pdf'}]; }, items:function(){return allAnnouncements;} };`),context);
   const item={ID:'1',Category:'NEW',Status:'公告登録',BidDate:'R8.10.1',FiscalYear:'R8'};
   context.testFlow.setup(item);
   context.testFlow.move.call({getAttribute:key=>key==='data-id'?'1':'planned'});
   assert.equal(item.Status,'公開待ち');assert.equal(item.ListKind,'published');
+  assert.equal(item.OperationDate,'2026-10-02T01:02:03Z');
+  context.DataService.operationMetadata=()=>assert.fail('ZIP must not generate a business operation');
   context.testFlow.zip(false);zipFailure();assert.equal(item.Status,'公開待ち');
   context.testFlow.zip(false);zipSuccess(new Blob(['zip']));
   assert.equal(item.Status,'公告反映済');assert.equal(item.PublicState,'公告掲載中');
 });
+
+for (const kind of ['RESULT', 'ADDITION']) {
+  test(kind + ': do not restamp a committed publication if cleanup fails and is retried', () => {
+    const log = [], elements = {};
+    let failedOnce = false;
+    const metadata = {EditorId: '9', EditorName: '公表担当者', OperationDate: '2026-12-25T01:23:45.000Z'};
+    const ctx = vm.createContext({
+      document: {getElementById: id => elements[id] ||= {style: {}}},
+      DataService: {
+        isSharePoint: () => true,
+        checkAnnouncementVersion: (item, ok) => { log.push('check:' + item.ID); ok(); },
+        update: (type, id, data, ok) => { log.push('write:' + type + id); ok({}, metadata); },
+        remove(type, id, ok, fail) {
+          log.push('remove:' + type + id);
+          if (!failedOnce) { failedOnce = true; fail({status:503}); } else ok();
+        }
+      }
+    });
+    vm.runInContext(fs.readFileSync('js/publication-workflow.js','utf8'), ctx);
+    vm.runInContext(fs.readFileSync('js/app.js','utf8').replace('global.onload = start;', `
+      adminActive = true; activeFiscalYear = "R8";
+      clearForm = filterAnnouncements = function () {};
+      global.state = listState;
+      global.publish = moveAnnouncement;
+      global.retry = function () { pendingSave(); };
+    `), ctx);
+    const source = {ID:'1', FiscalYear:'R8', PublicState:kind==='RESULT'?'掲載終了':'公告掲載中',
+      AuthorId:'5', Created:'2026-10-12T00:00:00Z', EditorId:'6', OperationDate:'2026-10-14T00:00:00Z'};
+    ctx.state('published').announcements.push(source);
+    ctx.state('published').links.push({ID:'2', Id:2, KokokuID:'1', URL:'R8/be/a.pdf'});
+    ctx.state('planned').announcements.push({ID:'3', WorkType:kind, FiscalYear:'R8',
+      SourceAnnouncementID:'1', Status:kind==='RESULT'?'結果登録':'公告追加登録'});
+    ctx.state('planned').links.push({ID:'4', Id:4, KokokuID:'3', URL:'R8/be/a_kk.pdf', Text:'米'});
+    ctx.publish.call({getAttribute: key => key==='data-id'?'3':'planned'});
+    assert.deepEqual(log.slice(0,2), ['check:1','check:3']);
+    assert.match(elements['form-message'].textContent, /元公告への反映は完了/);
+    assert.equal(source.OperationDate,metadata.OperationDate);
+    assert.equal(source.EditorId,metadata.EditorId);
+    ctx.retry();
+    assert.equal(log.filter(s=>s==='write:announcements1').length,1);
+    assert.equal(source.AuthorId,'5');
+    assert.equal(source.Created,'2026-10-12T00:00:00Z');
+    assert.equal(ctx.state('planned').announcements.length,0);
+    assert.equal(elements['retry-save'].disabled,true);
+  });
+}
 
 test('Announcement save uploads PDF first and uses returned parent ID before saving links', () => {
   const elements={}, calls=[];let attempt=0;
   const context={document:{getElementById:id=>elements[id]||(elements[id]={style:{}})},DataService:{
     isSharePoint:()=>true,
     uploadPdf:(file,name,ok)=>{calls.push('pdf');ok();},
+    update:(kind,id,payload,ok)=>{calls.push('commit');assert.equal(id,42);ok({}, {EditorId:'7', OperationDate:'2026-12-25T12:34:56Z'});},
     add:(kind,payload,ok,fail)=>{
       calls.push(kind);
       if(kind==='announcements')ok({Id:42,Created:'2026-09-13T00:00:00Z'});
@@ -116,8 +166,10 @@ test('Announcement save uploads PDF first and uses returned parent ID before sav
   const item={ID:'1'},link={ID:'3',KokokuID:'1',Text:'PDF',URL:'R8/op/a.pdf',FileName:'a.pdf',Sort:'1'};
   context.testSave.save('planned',item,[link],true,{'planned:3':{}},[]);
   assert.equal(item.ID,'42');assert.equal(link.KokokuID,'42');assert.match(elements['form-message'].textContent,/未保存/);
+  assert.equal(item.OperationDate,undefined);
   context.testSave.retry();
-  assert.deepEqual(calls,['pdf','announcements','links','links']);assert.equal(link.Id,80);
+  assert.deepEqual(calls,['pdf','announcements','links','links','commit']);assert.equal(link.Id,80);
+  assert.equal(item.OperationDate,'2026-12-25T12:34:56Z');
   assert.match(elements['form-message'].textContent,/保存しました/);
 });
 
@@ -140,13 +192,15 @@ test('PDF confirmation opens the registered URL and prefers a selected local PDF
 
 test('Administrator end button sets the ended state and configured end PDF without overwriting the stored link', () => {
   const elements={};
-  const context={document:{getElementById:id=>elements[id]||(elements[id]={style:{}})},DataService:{isSharePoint:()=>false}};
+  const context={document:{getElementById:id=>elements[id]||(elements[id]={style:{}})},DataService:{isSharePoint:()=>false,
+    operationMetadata:()=>({EditorId:'9',OperationDate:'2026-10-01T01:02:03Z'})}};
   vm.createContext(context);vm.runInContext(fs.readFileSync('js/publication-workflow.js','utf8'),context);
   vm.runInContext(fs.readFileSync('js/app.js','utf8').replace('global.onload = start;', `global.testEnd={setup:function(item,link){adminActive=true;activeFiscalYear="R8";allAnnouncements=[item];allLinks=[link];filterAnnouncements=function(){};},end:endPublication,data:function(){return {announcements:allAnnouncements,links:allLinks};}};`),context);
   const item={ID:'10',Category:'NEW',Status:'公告反映済',PublicState:'公告掲載中',BidDate:'R8.10.1',FiscalYear:'R8'};
   const link={ID:'20',KokokuID:'10',Text:'公告PDF',FileName:'original.pdf',URL:'R8/be/original.pdf',Type:'公告'};
   context.testEnd.setup(item,link);context.testEnd.end.call({getAttribute:()=> '10'});
   assert.equal(item.PublicState,'掲載終了');assert.equal(item.Category,'');assert.equal(item.Status,'公開待ち');
+  assert.equal(item.OperationDate,'2026-10-01T01:02:03Z');
   assert.equal(link.URL,'R8/be/original.pdf');
   const output=context.PublicationWorkflow.candidate(context.testEnd.data().announcements,context.testEnd.data().links,'R8/4/keisai-syuuryou.pdf');
   assert.equal(output.links[0].URL,'R8/4/keisai-syuuryou.pdf');assert.equal(output.links[0].Type,'掲載終了');
@@ -398,7 +452,10 @@ test('Ordinary user can switch R8-R12 views and dirty input blocks switching', (
     'data-status':{},'admin-message':{},'form-message':{},'search-input':{value:''},
     'planned-announcement-list':{},'planned-record-count':{},'announcement-list':{},'record-count':{}
   };
-  const context={document:{getElementById:id=>elements[id]||(elements[id]={style:{}}),getElementsByClassName:()=>[]},DataService:{
+  const context={Option:function(){},document:{getElementById:id=>elements[id]||(elements[id]={
+    value:'',style:{},options:[],add(option){this.options.push(option);},parentNode:{setAttribute(){}}
+  }),getElementsByClassName:()=>[]},DataService:{
+    isSharePoint:()=>false,getCurrentUser:()=>({id:'1'}),
     setFiscalYear:()=>true,getPublicHtmlUrl:year=>'https://example.test/'+year+'.html',canManageAnnouncement:()=>false,
     getPublicLinkUrl:value=>value,getPublicationConfig:year=>({endedUrl:year+'/4/end.pdf'})
   }};

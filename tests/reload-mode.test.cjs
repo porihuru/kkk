@@ -78,7 +78,7 @@ test('administrator password input does not mark data as unsaved; actual edits r
   current.activate();
   assert.equal(current.active(), true);
   assert.equal(current.dirty(), false);
-  current.edit({ target: { tagName: 'TEXTAREA', id: 'remarks-input' } });
+  current.edit({ target: { tagName: 'INPUT', id: 'remarks-input', getAttribute: () => null } });
   assert.equal(current.dirty(), true);
   current.edit({ target: { tagName: 'INPUT', id: 'admin-password' } });
   current.activate();

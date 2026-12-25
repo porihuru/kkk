@@ -27,20 +27,60 @@
   var additionWorkMode = false;
   var editingResultSourceId = "";
   var PDF_ROW_COUNT = 5;
-  function recordOperation(item) {
-    var metadata = DataService.operationMetadata();
+  function recordOperation(item, savedMetadata) {
+    var metadata = savedMetadata || DataService.operationMetadata();
     Object.keys(metadata).forEach(function (key) { item[key] = metadata[key]; });
+    if (savedMetadata) { item._operationStored = true; }
   }
 
-  DataService.onAnnouncementSaved = function (id, metadata, database) {
-    var snapshot = database && database !== DataService.getDatabase() ? csvDatabaseSnapshots[database] : databaseSnapshot();
-    if (!snapshot) { return; }
-    (snapshot.announcements || []).concat(snapshot.publishedAnnouncements || []).forEach(function (item) {
-      if (String(item.Id || item.ID) === String(id)) {
-        Object.keys(metadata).forEach(function (key) { item[key] = metadata[key]; });
-      }
+  function applyLocalChange(item, patch, metadata) {
+    Object.keys(patch).forEach(function (key) { item[key] = patch[key]; });
+    recordOperation(item, metadata);
+  }
+
+  function announcementPayload(item) {
+    var payload = {};
+    ["Category", "Garrison", "BidDate", "Remarks", "Sort", "Status"].concat(PublicationWorkflow.fields).forEach(function (key) {
+      payload[key] = item[key] || "";
     });
-  };
+    return payload;
+  }
+
+  function checkVersionTask(item) {
+    function check(ok, fail) { DataService.checkAnnouncementVersion(item, ok, fail); }
+    check.phase = "公告の競合を確認中";
+    return check;
+  }
+
+  function commitNoticeTask(item, patch) {
+    function commit(ok, fail) {
+      DataService.update("announcements", item.Id || item.ID, patch, function (result, metadata) {
+        applyLocalChange(item, patch, metadata);
+        ok();
+      }, fail);
+    }
+    commit.phase = "公告情報・操作記録を確定中";
+    return commit;
+  }
+
+  // The source and its PDFs must be durable before deleting the work copy.
+  // A cleanup retry must not publish (or timestamp) the source a second time.
+  function publishWorkTasks(tasks, source, patch, task, temporaryLinks) {
+    tasks.unshift(checkVersionTask(source), checkVersionTask(task));
+    tasks.push(commitNoticeTask(source, patch));
+    function cleanup(kind, row) {
+      function remove(ok, fail) {
+        DataService.remove(kind, row.Id || row.ID, ok, function () {
+          filterAnnouncements();
+          fail("元公告への反映は完了しました。作業データの削除に失敗しました。「再保存」で後処理を再開してください。");
+        });
+      }
+      remove.phase = "反映済みの作業データを整理中";
+      tasks.push(remove);
+    }
+    temporaryLinks.forEach(function (link) { cleanup("links", link); });
+    cleanup("announcements", task);
+  }
 
   function originalPosting(item) {
     if (isAdditionWork(item) || isResultWork(item)) {
@@ -189,10 +229,17 @@
 
   function postingDateText(value) {
     if (!value) { return "不明"; }
+    // Older CSV/SharePoint strings are already Japan time, not browser time.
+    var local = /^(\d{4})\/(\d{1,2})\/(\d{1,2}) (\d{1,2}):(\d{2})(?::(\d{2}))?$/.exec(value);
+    if (local) {
+      value = local[1] + "-" + padDatePart(local[2]) + "-" + padDatePart(local[3]) + "T" +
+        padDatePart(local[4]) + ":" + local[5] + ":" + (local[6] || "00") + "+09:00";
+    }
     var date = new Date(value);
     if (isNaN(date.getTime())) { return "不明"; }
     var jst = new Date(date.getTime() + 9 * 60 * 60 * 1000);
-    return jst.getUTCFullYear() + "/" + padDatePart(jst.getUTCMonth() + 1) + "/" + padDatePart(jst.getUTCDate()) + " " + padDatePart(jst.getUTCHours()) + ":" + padDatePart(jst.getUTCMinutes());
+    return jst.getUTCFullYear() + "/" + padDatePart(jst.getUTCMonth() + 1) + "/" + padDatePart(jst.getUTCDate()) + " " +
+      padDatePart(jst.getUTCHours()) + ":" + padDatePart(jst.getUTCMinutes()) + ":" + padDatePart(jst.getUTCSeconds());
   }
 
   function toReiwaDate(date) {
@@ -201,11 +248,6 @@
 
   function toDatePickerValue(date) {
     return date.getFullYear() + "-" + padDatePart(date.getMonth() + 1) + "-" + padDatePart(date.getDate());
-  }
-
-  function operationDateText() {
-    var date = new Date();
-    return date.getFullYear() + "/" + padDatePart(date.getMonth() + 1) + "/" + padDatePart(date.getDate()) + " " + padDatePart(date.getHours()) + ":" + padDatePart(date.getMinutes());
   }
 
   function setDefaultBidDate() {
@@ -624,19 +666,23 @@
     if (!user) { return; }
     var task = { ID: nextId(plannedAnnouncements), AuthorId: String(user.id), AuthorName: user.name, Created: new Date().toISOString(),
       Category: "NEW", Garrison: source.Garrison, BidDate: source.BidDate, HideBidDate: source.HideBidDate || "", FiscalYear: itemFiscalYear(source),
-      Remarks: source.Remarks || "", Sort: "0", Status: "公告追加作業", OperationDate: operationDateText(),
+      Remarks: source.Remarks || "", Sort: "0", Status: "公告追加作業",
       ListKind: "planned", WorkType: "ADDITION", SourceAnnouncementID: String(source.ID), WorkflowKey: "ADDITION:" + source.ID };
+    var savedOperation;
     function applied() {
-      recordOperation(task);
+      recordOperation(task, savedOperation);
       plannedAnnouncements.unshift(task); preservePlannedOrder = true;
       unsaved = !DataService.isSharePoint(); filterAnnouncements();
       byId("form-message").textContent = "公告予定リストに公告追加作業を作成しました。追加する品名とPDFを登録してください。";
     }
     if (!DataService.isSharePoint()) { applied(); return; }
-    var payload = {};
-    ["Category", "Garrison", "BidDate", "Remarks", "Sort", "Status", "OperationDate"].concat(PublicationWorkflow.fields).forEach(function (key) { payload[key] = task[key] || ""; });
+    var payload = announcementPayload(task);
     runSave([function (ok, fail) {
-      DataService.add("announcements", payload, function (saved) { task.Id = saved.Id || saved.ID; task.ID = String(task.Id); ok(); }, fail);
+      DataService.add("announcements", payload, function (saved, metadata) {
+        task.Id = saved.Id || saved.ID; task.ID = String(task.Id);
+        if (saved.Created) { task.Created = saved.Created; }
+        savedOperation = metadata; ok();
+      }, fail);
     }], applied, "公告追加作業の作成");
   }
 
@@ -707,10 +753,10 @@
     var removed = old.filter(function (link) { return links.indexOf(link) < 0; });
     removed.forEach(function (link) { plannedLinks.splice(plannedLinks.indexOf(link), 1); delete selectedPdfFiles[pdfKey("planned", link.ID)]; });
     task.Status = "公告追加登録"; task.Category = "NEW"; task.Garrison = source.Garrison; task.BidDate = source.BidDate; task.HideBidDate = source.HideBidDate || "";
-    task.Remarks = source.Remarks || ""; recordOperation(task);
+    task.Remarks = source.Remarks || "";
     task.ResultSubmittedById = String(user.id); task.ResultSubmittedByName = user.name; task.ResultSubmittedAt = new Date().toISOString();
-    clearForm(); filterAnnouncements();
-    byId("form-message").textContent = "追加公告を保存しました。管理者が本リストへ登録すると元の公告に追加されます。";
+    clearForm();
+    byId("form-message").textContent = DataService.isSharePoint() ? "追加公告を保存しています..." : "追加公告を保存しました。管理者が本リストへ登録すると元の公告に追加されます。";
     persistAnnouncement("planned", task, links, false, files, removed);
     return false;
   }
@@ -723,16 +769,13 @@
     }
     if (!requireActiveFiscalYear(itemFiscalYear(source))) { return; }
     var lastSort = linksFor(source.ID, allLinks).reduce(function (n, link) { return Math.max(n, Number(link.Sort || 0)); }, 0);
-    var tasks = [], patch = {Status:"公開待ち", PublicState:"公告掲載中", OperationDate:operationDateText()};
+    var tasks = [], patch = {Status:"公開待ち", PublicState:"公告掲載中"};
     links.forEach(function (link, index) {
       if (DataService.isSharePoint()) { tasks.push(function (ok, fail) {
         DataService.update("links", link.Id || link.ID, {KokokuID:String(source.Id || source.ID), Sort:String(lastSort + index + 1)}, ok, fail);
       }); }
     });
-    if (DataService.isSharePoint()) {
-      tasks.push(function (ok, fail) { DataService.update("announcements", source.Id || source.ID, patch, ok, fail); });
-      tasks.push(function (ok, fail) { DataService.remove("announcements", task.Id || task.ID, ok, fail); });
-    }
+    if (DataService.isSharePoint()) { publishWorkTasks(tasks, source, patch, task, []); }
     function applied() {
       links.forEach(function (link, index) {
         var file = selectedPdfFiles[pdfKey("planned", link.ID)];
@@ -742,7 +785,7 @@
         link.KokokuID = String(source.ID); link.Sort = String(lastSort + index + 1); allLinks.push(link);
         if (file) { selectedPdfFiles[pdfKey("published", link.ID)] = file; }
       });
-      Object.keys(patch).forEach(function (key) { source[key] = patch[key]; }); recordOperation(source);
+      if (!DataService.isSharePoint()) { applyLocalChange(source, patch); }
       plannedAnnouncements.splice(plannedAnnouncements.indexOf(task), 1);
       unsaved = !DataService.isSharePoint(); clearForm(); filterAnnouncements();
       byId("form-message").textContent = "元の公告を保持して追加公告を末尾へ登録しました。ZIP作成までは公開待ちです。";
@@ -817,7 +860,7 @@
         Remarks: source.Remarks,
         Sort: String(plannedAnnouncements.length + 1),
         Status: "結果作業",
-        OperationDate: "",
+        OperationDate: source.OperationDate || "",
         ListKind: "planned",
         WorkType: "RESULT",
         SourceAnnouncementID: String(source.ID),
@@ -869,19 +912,12 @@
   }
 
   function saveWorkflowItem(item, patch, success, error, database) {
-    var key;
-    if (DataService.isSharePoint()) {
-      DataService.update("announcements", item.Id || item.ID, patch, function () {
-        for (key in patch) { if (patch.hasOwnProperty(key)) { item[key] = patch[key]; } }
-        recordOperation(item);
-        success();
-      }, error, database);
-    } else {
-      for (key in patch) { if (patch.hasOwnProperty(key)) { item[key] = patch[key]; } }
-      recordOperation(item);
-      unsaved = true;
+    function saved() {
+      Object.keys(patch).forEach(function (key) { item[key] = patch[key]; });
       success();
     }
+    if (DataService.isSharePoint()) { DataService.saveMaintenance(item, patch, saved, error, database); }
+    else { unsaved = true; saved(); }
   }
 
   function verifyPublication() {
@@ -1113,7 +1149,7 @@
       html.push("</td>");
       var original = originalPosting(announcements[i]);
       html.push('<td class="author-cell">' + escapeHtml(personText(announcements[i], "Editor")) + '</td>');
-      html.push('<td class="operation-date-cell">' + escapeHtml(postingDateText(announcements[i].Modified || announcements[i].OperationDate)) + '</td>');
+      html.push('<td class="operation-date-cell">' + escapeHtml(postingDateText(announcements[i].OperationDate || announcements[i].Modified)) + '</td>');
       html.push('<td class="author-cell">' + escapeHtml(personText(original, "Author")) + '</td>');
       html.push('<td class="operation-date-cell">' + escapeHtml(postingDateText(original.Created)) + '</td>');
       statusText = listStatus(kind, announcements[i]);
@@ -1308,9 +1344,10 @@
 
   function persistAnnouncement(kind, announcement, links, isNew, selectedFiles, removedLinks) {
     unsaved = true;
-    if (!DataService.isSharePoint()) { return; }
-    recordOperation(announcement);
-    var payload = {}, tasks = [], reservedPaths = null;
+    if (!DataService.isSharePoint()) { recordOperation(announcement); filterAnnouncements(); return; }
+    var payload = announcementPayload(announcement), tasks = [], reservedPaths = null;
+    var create = isNew && !announcement.Id;
+    var hasChildren = links.length || (removedLinks && removedLinks.length);
     function pdfPathKey(url) {
       return String(url || "").replace(/^.*\/nafin\//i, "").replace(/^\/?nafin\//i, "").toLowerCase();
     }
@@ -1325,8 +1362,8 @@
       }
       return !!reservedPaths[pdfPathKey(url)];
     }
-    ["Category", "Garrison", "BidDate", "Remarks", "Sort", "Status", "OperationDate"].concat(PublicationWorkflow.fields).forEach(function (key) { payload[key] = announcement[key] || ""; });
     payload.ListKind = kind;
+    if (!create && hasChildren) { tasks.push(checkVersionTask(announcement)); }
     links.forEach(function (link) {
       // Cached PDFs are for preview/ZIP; only files selected for this save need uploading.
       var file = selectedFiles[pdfKey(kind, link.ID)];
@@ -1357,20 +1394,21 @@
         tasks.push(uploadTask);
       }
     });
-    tasks.push(function (ok, fail) {
-      if (isNew && !announcement.Id) {
-        DataService.add("announcements", payload, function (saved) {
+    if (create) {
+      tasks.push(function (ok, fail) {
+        DataService.add("announcements", payload, function (saved, metadata) {
           announcement.Id = saved.Id || saved.ID; announcement.ID = String(announcement.Id);
           if (saved.Created) { announcement.Created = saved.Created; }
+          if (!hasChildren) { recordOperation(announcement, metadata); }
           links.forEach(function (link) { link.KokokuID = announcement.ID; }); ok();
         }, function (request) {
           if (isResultWork(announcement) && request && /duplicate|unique|一意|重複/i.test(String(request.responseText || ""))) {
             fail("未保存：ほかのユーザーが結果を登録しました。再読込してください。");
           } else { fail(request); }
-        });
-      } else { DataService.update("announcements", announcement.Id || announcement.ID, payload, ok, fail); }
-    });
-    tasks[tasks.length - 1].phase = "公告情報を保存中";
+        }, hasChildren ? announcement : null);
+      });
+      tasks[tasks.length - 1].phase = "公告情報を登録中";
+    }
     links.forEach(function (link) {
       tasks.push(function (ok, fail) {
         var data = { KokokuID: String(announcement.Id || announcement.ID), Text: link.Text, FileName: link.FileName, URL: link.URL, Type: link.Type, Sort: String(link.Sort || "") };
@@ -1380,7 +1418,13 @@
       tasks[tasks.length - 1].phase = "PDFリンクを保存中：" + (link.Text || link.FileName || "");
     });
     (removedLinks || []).forEach(function (link) { tasks.push(function (ok, fail) { DataService.remove("links", link.Id || link.ID, ok, fail); }); });
-    runSave(tasks, function () { filterAnnouncements(); byId("form-message").textContent = isResultWork(announcement) ? "結果・リンク・PDFをSharePointへ保存しました。" : "公告・リンク・PDFをSharePointへ保存しました。"; });
+    // Finalize only after uploads, link updates and removals have succeeded.
+    // A retry resumes at the failed step without repeating completed uploads.
+    if (!create || hasChildren) { tasks.push(commitNoticeTask(announcement, create ? {} : payload)); }
+    runSave(tasks, function () {
+      filterAnnouncements();
+      byId("form-message").textContent = isResultWork(announcement) ? "結果・リンク・PDFをSharePointへ保存しました。" : "公告・リンク・PDFをSharePointへ保存しました。";
+    });
   }
 
   function saveResultWork() {
@@ -1432,7 +1476,8 @@
         Remarks: byId("remarks-input").value,
         Sort: "1",
         Status: "結果登録",
-        OperationDate: operationDateText(),
+        EditorId: source.EditorId || "", EditorName: source.EditorName || "",
+        Modified: source.Modified || "", OperationDate: source.OperationDate || "",
         ListKind: "planned",
         WorkType: "RESULT",
         SourceAnnouncementID: String(source.ID),
@@ -1441,7 +1486,6 @@
         ResultSubmittedByName: currentUser.name,
         ResultSubmittedAt: now
       };
-      recordOperation(task);
       plannedAnnouncements.unshift(task);
       links = links.map(function (oldLink, index) {
         var newLink = { ID: nextLinkId(plannedLinks), KokokuID: task.ID, Text: oldLink.Text, FileName: fileNameFromUrl(pdfInput("link-url-input", index).value), URL: pdfInput("link-url-input", index).value, Type: "結果", Sort: String(index + 1) };
@@ -1460,7 +1504,6 @@
       task.FiscalYear = itemFiscalYear(source);
       task.Remarks = byId("remarks-input").value;
       task.Status = "結果登録";
-      recordOperation(task);
       task.ResultSubmittedById = String(currentUser.id);
       task.ResultSubmittedByName = currentUser.name;
       task.ResultSubmittedAt = now;
@@ -1477,7 +1520,6 @@
     }
     preservePlannedOrder = true;
     clearForm();
-    filterAnnouncements();
     byId("form-message").textContent = DataService.isSharePoint() ? "結果をSharePointへ保存しています..." : "結果を公告予定リストへ保存しました。CSVも出力してください。";
     persistAnnouncement("planned", task, links, isNew, selectedFiles, []);
     return false;
@@ -1585,7 +1627,6 @@
         (requestedStatus === "結果登録" || announcement.Category === "結果" ? "結果掲載中" : "公告掲載中");
     }
     announcement.Remarks = byId("remarks-input").value;
-    recordOperation(announcement);
     announcement.ListKind = targetKind;
     links = linksFor(id, state.links);
     for (i = 0; i < linkRecords.length; i += 1) {
@@ -1626,7 +1667,6 @@
       preservePlannedOrder = true;
     }
     clearForm();
-    filterAnnouncements();
     byId("form-message").innerHTML = DataService.isSharePoint() ? "SharePointへ保存しています..." : "公告を保存しました（CSVモードのメモリ上）。";
     persistAnnouncement(targetKind, announcement, links, isNew, selectedFiles, removedLinks);
     return false;
@@ -1694,20 +1734,16 @@
   function endPublication() {
     if (workflowBusy || pendingSave) { return; }
     var item = announcementById(this.getAttribute("data-id"), allAnnouncements);
-    var patch = { PublicState: "掲載終了", Category: "", Status: "公開待ち", OperationDate: operationDateText() };
-    var key;
+    var patch = { PublicState: "掲載終了", Category: "", Status: "公開待ち" };
     if (!adminActive || !item || PublicationWorkflow.state(item) !== "公告掲載中") { return; }
     if (!requireActiveFiscalYear(itemFiscalYear(item))) { return; }
     function ended() {
-      for (key in patch) { if (patch.hasOwnProperty(key)) { item[key] = patch[key]; } }
-      recordOperation(item);
       unsaved = !DataService.isSharePoint();
       filterAnnouncements();
       byId("form-message").textContent = "掲載終了に変更しました。リンクは設定済みの掲載終了PDFです。ZIP作成後に公開済みになります。" + (DataService.isSharePoint() ? "" : " 状態を残す場合はCSVも出力してください。");
     }
-    if (DataService.isSharePoint()) {
-      runSave([function (ok, fail) { DataService.update("announcements", item.Id || item.ID, patch, ok, fail); }], ended);
-    } else { ended(); }
+    if (DataService.isSharePoint()) { runSave([commitNoticeTask(item, patch)], ended); }
+    else { applyLocalChange(item, patch); ended(); }
   }
 
   function publishResultWork(task) {
@@ -1753,7 +1789,6 @@
       Remarks: task.Remarks,
       Status: "公開待ち",
       PublicState: "結果掲載中",
-      OperationDate: operationDateText(),
       ResultSubmittedById: task.ResultSubmittedById,
       ResultSubmittedByName: task.ResultSubmittedByName,
       ResultSubmittedAt: task.ResultSubmittedAt
@@ -1767,13 +1802,11 @@
         });
       });
       removedLinks.forEach(function (link) { tasks.push(function (ok, fail) { DataService.remove("links", link.Id || link.ID, ok, fail); }); });
-      tasks.push(function (ok, fail) { DataService.update("announcements", source.Id || source.ID, patch, ok, fail); });
-      resultLinks.forEach(function (link) { tasks.push(function (ok, fail) { DataService.remove("links", link.Id || link.ID, ok, fail); }); });
-      tasks.push(function (ok, fail) { DataService.remove("announcements", task.Id || task.ID, ok, fail); });
+      publishWorkTasks(tasks, source, patch, task, resultLinks);
     }
     function applied() {
       var file;
-      Object.keys(patch).forEach(function (key) { source[key] = patch[key]; }); recordOperation(source);
+      if (!DataService.isSharePoint()) { applyLocalChange(source, patch); }
       removedLinks.forEach(function (link) { if (allLinks.indexOf(link) >= 0) { allLinks.splice(allLinks.indexOf(link), 1); } });
       newLinks.forEach(function (link) { if (allLinks.indexOf(link) < 0) { allLinks.push(link); } });
       for (i = 0; i < resultLinks.length; i += 1) {
@@ -1800,14 +1833,13 @@
     if (!requireActiveFiscalYear(itemFiscalYear(item))) { return; }
     if (fromKind === "planned" && isAdditionWork(item)) { publishAdditionWork(item); return; }
     if (fromKind === "planned" && isResultWork(item)) { publishResultWork(item); return; }
-    var patch = { ListKind: toKind, Status: toKind === "published" ? "公開待ち" : "内容修正", OperationDate: operationDateText() };
+    var patch = { ListKind: toKind, Status: toKind === "published" ? "公開待ち" : "内容修正" };
     if (toKind === "published" && item.Status === "入札終了登録") { patch.PublicState = "掲載終了"; }
     if (toKind === "published" && (item.Status === "結果登録" || item.Category === "結果")) { patch.PublicState = "結果掲載中"; }
     patch.Sort = String(to.announcements.reduce(function (minimum, row) { return Math.min(minimum, Number(row.Sort || 0)); }, 0) - 1);
     function moved() {
       var oldId = item.ID, movedLinks = linksFor(oldId, from.links);
       if (!DataService.isSharePoint() && announcementById(oldId, to.announcements)) { item.ID = nextId(to.announcements); }
-      Object.keys(patch).forEach(function (key) { item[key] = patch[key]; }); recordOperation(item);
       from.announcements.splice(from.announcements.indexOf(item), 1); to.announcements.unshift(item);
       movedLinks.forEach(function (link) {
         var file = selectedPdfFiles[pdfKey(fromKind, link.ID)];
@@ -1820,9 +1852,8 @@
       unsaved = !DataService.isSharePoint(); preserveAnnouncementOrder = true; filterAnnouncements();
       byId("form-message").textContent = toKind === "published" ? "公告リストへ移動しました。ZIP作成までは公開待ちです。" : "公告予定リストへ差し戻しました。";
     }
-    if (DataService.isSharePoint()) {
-      runSave([function (ok, fail) { DataService.update("announcements", item.Id || item.ID, patch, ok, fail); }], moved);
-    } else { moved(); }
+    if (DataService.isSharePoint()) { runSave([commitNoticeTask(item, patch)], moved); }
+    else { applyLocalChange(item, patch); moved(); }
   }
 
   function moveAnnouncementOrder() {
@@ -1863,18 +1894,24 @@
     temporary = yearItems[index];
     yearItems[index] = yearItems[nextIndex];
     yearItems[nextIndex] = temporary;
-    recordOperation(temporary);
     if (kind === "published") {
       preserveAnnouncementOrder = true;
     } else {
       preservePlannedOrder = true;
     }
     unsaved = true;
-    var persistedAnnouncements = yearItems.filter(function (item) { return !item._virtualResult; });
-    persistedAnnouncements.forEach(function (item, position) { item.Sort = String(position + 1); recordOperation(item); });
+    var changed = [];
+    yearItems.filter(function (item) { return !item._virtualResult; }).forEach(function (item, position) {
+      var sort = String(position + 1);
+      if (String(item.Sort) === sort) { return; }
+      item.Sort = sort;
+      changed.push(item);
+    });
     filterAnnouncements();
     if (DataService.isSharePoint()) {
-      runSave(persistedAnnouncements.map(function (item) { return function (ok, fail) { DataService.update("announcements", item.Id || item.ID, { Sort: item.Sort }, ok, fail); }; }), function () { filterAnnouncements(); byId("form-message").textContent = "並び順を保存しました。"; });
+      runSave(changed.map(function (item) {
+        return function (ok, fail) { saveWorkflowItem(item, { Sort: item.Sort }, ok, fail); };
+      }), function () { filterAnnouncements(); byId("form-message").textContent = "並び順を保存しました。"; });
     }
   }
 
@@ -2442,7 +2479,11 @@
       updateFiscalYearUi();
       byId("import-message").textContent = importYear + "年度のHTMLを取り込みました。公告 " + imported.length + "件・リンク " + newLinks.length + "件。表示番号は上から件数順に減り、一番下が1です。リンク先PDFの存在確認は行っていません。" + (DataService.isSharePoint() ? "SharePointへの保存が完了しました。" : "CSVを出力してください。");
     }
-    imported.forEach(function (item) { item.ListKind = "published"; item.PublicState = item.Category === "結果" ? "結果掲載中" : "公告掲載中"; });
+    imported.forEach(function (item) {
+      item.ListKind = "published";
+      item.PublicState = item.Category === "結果" ? "結果掲載中" : "公告掲載中";
+      if (!DataService.isSharePoint()) { recordOperation(item); }
+    });
     if (!DataService.isSharePoint()) { applied(); return; }
     previousLinks.forEach(function (link) { tasks.push(function (ok, fail) { DataService.remove("links", link.Id || link.ID, ok, fail); }); });
     previous.forEach(function (item) { tasks.push(function (ok, fail) { DataService.remove("announcements", item.Id || item.ID, ok, fail); }); });
@@ -2451,11 +2492,15 @@
     imported.forEach(function (item) {
       var childLinks = newLinks.filter(function (link) { return String(link.KokokuID) === String(item.ID); });
       tasks.push(function (ok, fail) {
-        var payload = {};
-        ["Category", "Garrison", "BidDate", "Remarks", "Sort", "Status", "OperationDate"].concat(PublicationWorkflow.fields).forEach(function (key) { payload[key] = item[key] || ""; });
-        DataService.add("announcements", payload, function (saved) { item.Id = saved.Id; item.ID = String(saved.Id); item.AuthorId = saved.AuthorId; item.AuthorName = DataService.getCurrentUser().name; item.Created = saved.Created; recordOperation(item); childLinks.forEach(function (link) { link.KokokuID = item.ID; }); ok(); }, fail);
+        DataService.add("announcements", announcementPayload(item), function (saved, metadata) {
+          item.Id = saved.Id; item.ID = String(saved.Id);
+          item.AuthorId = saved.AuthorId; item.AuthorName = DataService.getCurrentUser().name; item.Created = saved.Created;
+          if (!childLinks.length) { recordOperation(item, metadata); }
+          childLinks.forEach(function (link) { link.KokokuID = item.ID; }); ok();
+        }, fail, childLinks.length ? {} : null);
       });
       childLinks.forEach(function (link) { tasks.push(function (ok, fail) { DataService.add("links", { KokokuID: String(item.Id), Text: link.Text, FileName: link.FileName || "", URL: link.URL, Type: link.Type || "公告", Sort: String(link.Sort || "") }, function (saved) { link.Id = saved.Id; link.ID = String(saved.Id); ok(); }, fail); }); });
+      if (childLinks.length) { tasks.push(commitNoticeTask(item, {})); }
     });
 
     var oldSetting = currentDateSetting;

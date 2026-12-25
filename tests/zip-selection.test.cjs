@@ -34,10 +34,12 @@ test('update ZIP skips historical result PDFs, reads pending announcement and re
   assert.equal(s.archives.length,1);
   assert.deepEqual(Array.from(s.archives[0],x=>x.name),['nafin/R8.html','nafin/R8/be/2.pdf','nafin/R8/be/3.pdf']);
 });
-test('full ZIP reads all non-ended PDFs',()=>{
+test('full ZIP reads all non-ended PDFs in stored link order, including earlier results',()=>{
   const s=fixture(true);
-  assert.deepEqual(s.reads,['2','1','3']);
-  assert(s.archives[0].every(x=>x.name.indexOf('nafin/')===0));
+  // PublicationWorkflow.candidate updates result links in place, not at the tail.
+  assert.deepEqual(s.reads,['1','2','3']);
+  assert.deepEqual(Array.from(s.archives[0],x=>x.name),
+    ['nafin/R8.html','nafin/R8/be/1.pdf','nafin/R8/be/2.pdf','nafin/R8/be/3.pdf']);
   assert.equal(s.archives.length,1);
 });
 test('missing pending PDF blocks ZIP and publication status and identifies failing file',()=>{

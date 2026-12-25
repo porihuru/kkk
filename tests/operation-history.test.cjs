@@ -25,7 +25,7 @@ test('operation history observes results, uses JST, persists 200 safe text entri
 test('display numbering starts at one without changing SharePoint IDs; count distinguishes announcement and link rows',()=>{
   const nodes={};
   const context={document:{getElementById:id=>nodes[id]||(nodes[id]={}),getElementsByClassName:()=>[]},
-    DataService:{canManageAnnouncement:()=>false,getPublicLinkUrl:x=>x,getPublicationConfig:()=>({endedUrl:'end.pdf'})}};
+    DataService:{isSharePoint:()=>false,canManageAnnouncement:()=>false,getPublicLinkUrl:x=>x,getPublicationConfig:()=>({endedUrl:'end.pdf'})}};
   vm.createContext(context);vm.runInContext(fs.readFileSync('js/publication-workflow.js','utf8'),context);
   vm.runInContext(fs.readFileSync('js/app.js','utf8').replace('global.onload = start;',`global.checkNumber=function(rows,links){allAnnouncements=rows;allLinks=links;preserveAnnouncementOrder=true;renderList("published",rows);};`),context);
   const rows=[{ID:'3352',FiscalYear:'R8',Category:'NEW',BidDate:'R8.10.1'}];

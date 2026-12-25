@@ -141,7 +141,9 @@ test('CSV retains AuthorId across export/import', () => {
 test('Posting timestamp is displayed in Japan time and missing timestamps remain unknown', () => {
   const ctx={};vm.createContext(ctx);
   vm.runInContext(fs.readFileSync('js/app.js','utf8').replace('global.onload = start;', 'global.formatPostingDate = postingDateText;'),ctx);
-  assert.equal(ctx.formatPostingDate('2026-09-12T23:30:00Z'),'2026/09/13 08:30');
+  assert.equal(ctx.formatPostingDate('2026-09-12T23:30:09Z'),'2026/09/13 08:30:09');
+  assert.equal(ctx.formatPostingDate('2026/9/13 08:30'),'2026/09/13 08:30:00');
+  assert.equal(ctx.formatPostingDate('2026/09/13 08:30:59'),'2026/09/13 08:30:59');
   assert.equal(ctx.formatPostingDate(''),'不明');
   assert.equal(ctx.formatPostingDate('invalid'),'不明');
 });

@@ -120,6 +120,7 @@
       }
     }
     function loaded(key, items) {
+      if (key === "announcements") { items.forEach(restoreOperation); }
       result[key] = items;
       remaining -= 1;
       if (remaining === 0 && !failed) {
@@ -361,22 +362,6 @@
 
   };
 
-  DataService.add = function (kind, data, success, error) {
-    var metadata = operationMetadata();
-    if (kind === "announcements") { data.OperationDate = metadata.OperationDate; }
-    function saved(result) {
-      if (kind === "announcements" && result) {
-        Object.keys(metadata).forEach(function (key) { result[key] = metadata[key]; });
-      }
-      if (success) { success(result); }
-    }
-    if (String(currentConfig.DATA_MODE || "CSV").toUpperCase() === "SHAREPOINT") {
-      SP.add(listName(kind), data, saved, error);
-      return;
-    }
-    saved(data);
-  };
-
   function operationMetadata() {
     var now = new Date().toISOString(), user = DataService.getCurrentUser() || {};
     return {EditorId: String(user.id || ""), EditorName: user.name || "不明", Modified: now, OperationDate: now};
@@ -384,18 +369,78 @@
 
   DataService.operationMetadata = operationMetadata;
 
-  DataService.update = function (kind, itemId, data, success, error, database) {
-    var metadata = operationMetadata();
-    if (kind === "announcements") { data.OperationDate = metadata.OperationDate; }
-    function saved(result) {
-      if (kind === "announcements" && DataService.onAnnouncementSaved) { DataService.onAnnouncementSaved(itemId, metadata, database); }
-      if (success) { success(result); }
+  // SharePoint changes Editor and Modified even on a sort-only MERGE. Keep the
+  // business operator and time together in the existing single-line text column.
+  // Only the wire value is packed; tables and CSV use the original separate keys.
+  function operationValue(item) {
+    var date = item.OperationDate || item.Modified || "";
+    var prefix = date + "|op1|" + (item.EditorId || "") + "|";
+    var name = String(item.EditorName || "").replace(/[\r\n]+/g, " ");
+    // With an unusually long display name, retain the complete numeric user ID.
+    return prefix + (prefix.length + name.length <= 255 ? name : "");
+  }
+
+  function restoreOperation(item) {
+    var match = /^([^|]*)\|op1\|([^|]*)\|(.*)$/.exec(item.OperationDate || "");
+    if (!match) {
+      // Before op1 the displayed pair was the built-in Editor/Modified.
+      item.OperationDate = item.Modified || item.OperationDate || "";
+      return;
     }
-    if (String(currentConfig.DATA_MODE || "CSV").toUpperCase() === "SHAREPOINT") {
-      SP.update(database && kind === "announcements" ? databaseConfig(currentConfig, database).announcementList : listName(kind), itemId, data, saved, error);
+    item.Modified = item.OperationDate = match[1];
+    item.EditorId = match[2];
+    item.EditorName = match[3];
+    item._operationStored = true;
+  }
+
+  function noticePayload(data, metadata) {
+    var payload = {};
+    Object.keys(data).forEach(function (key) {
+      if (key !== "OperationDate") { payload[key] = data[key]; }
+    });
+    if (metadata) { payload.OperationDate = operationValue(metadata); }
+    return payload;
+  }
+
+  // A multi-step creation needs a parent ID before saving links. Reserve it
+  // with the previous (or empty) operation, not a prematurely confirmed one.
+  DataService.add = function (kind, data, success, error, previousOperation) {
+    var metadata = kind === "announcements" ? previousOperation || operationMetadata() : null;
+    function saved(result) {
+      if (success) { success(result, metadata); }
+    }
+    if (DataService.isSharePoint()) {
+      SP.add(listName(kind), metadata ? noticePayload(data, metadata) : data, saved, error);
       return;
     }
     saved(data);
+  };
+
+  DataService.checkAnnouncementVersion = function (item, success, error) {
+    SP.checkVersion(listName("announcements"), item.Id || item.ID, success, error);
+  };
+
+  DataService.update = function (kind, itemId, data, success, error, database) {
+    var metadata = kind === "announcements" ? operationMetadata() : null;
+    function saved(result) {
+      if (success) { success(result, metadata); }
+    }
+    if (DataService.isSharePoint()) {
+      SP.update(database && metadata ? databaseConfig(currentConfig, database).announcementList : listName(kind), itemId,
+        metadata ? noticePayload(data, metadata) : data, saved, error);
+      return;
+    }
+    saved(data);
+  };
+
+  // Preserve legacy rows on their FIRST maintenance write, before SharePoint
+  // replaces its built-in editor. Never substitute the current administrator.
+  DataService.saveMaintenance = function (item, patch, success, error, database) {
+    var list = database ? databaseConfig(currentConfig, database).announcementList : listName("announcements");
+    SP.update(list, item.Id || item.ID, noticePayload(patch, item._operationStored ? null : item), function () {
+      item._operationStored = true;
+      success();
+    }, error);
   };
 
   DataService.remove = function (kind, itemId, success, error) {

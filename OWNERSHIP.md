@@ -10,7 +10,8 @@
 
 `config/config.txt` の `CSV_USER_ID` が仮ユーザーID、`CSV_USER_NAME` が表示名です。
 新規投稿には `AuthorId` が記録され、公告CSVの出力にも含まれます。
-投稿者名は`AuthorName`、投稿日時は`Created`に記録し、CSV出力にも含めます。予定リストには投稿者と投稿日時（日本時間）を表示します。編集時には投稿情報を変更せず、操作日時だけを更新します。SharePointでは標準のAuthor/TitleとCreatedを読み込みます。記録のない既存データは名前をID表示、日時を「不明」とします（IDもなければ投稿者も「不明」）。
+投稿者名は`AuthorName`、投稿日時は`Created`に記録し、CSV出力にも含めます。SharePointでは標準のAuthor/TitleとCreatedを読み込みます。記録のない既存データは名前をID表示、日時を「不明」とします（IDもなければ投稿者も「不明」）。
+編集の保存が成功すると、投稿情報はそのまま、操作者と操作日時（日本時間・秒単位）が更新されます。並べ替え・公開HTML照合・ZIP作成による自動更新は除きます。アプリの操作記録は権限判定には使いません。SharePoint標準の更新者・更新日時とは別です。
 結果作業には`ResultSubmittedById`、`ResultSubmittedByName`、`ResultSubmittedAt`も記録します。元公告の投稿者情報は上書きしません。
 ユーザーIDを変更して再読込すると、別ユーザーとしての判定を試せます。
 ただしCSVモードの編集はメモリ上だけなので、必要なデータをCSV出力してから切り替えてください。

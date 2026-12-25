@@ -31,6 +31,7 @@ function harness(database, mode = 'SHAREPOINT') {
     CsvData: { load: success => success({}) },
     SP: {
       init() {}, getCurrentUser: success => success({ id: '1', name: 'test' }), load: (name, columns, ok) => ok([]),
+      checkVersion(list, id, ok) { ok(); },
       add: (list, data, ok) => write('add', list, ++nextId, data, ok),
       update: (list, id, data, ok) => write('update', list, id, data, ok),
       uploadNewFile(folder, name, file, ok) {
@@ -54,6 +55,22 @@ function harness(database, mode = 'SHAREPOINT') {
   return { ctx, uploads, writes, message, retry };
 }
 
+function savedWithLinks(writes, db, isNew, count) {
+  const expected = isNew ? [['add', 'notices-' + db]] : [];
+  for (let i = 0; i < count; i++) expected.push([isNew ? 'add' : 'update', 'links-' + db]);
+  // The final announcement update, not the provisional ID allocation, commits the audit record.
+  expected.push(['update', 'notices-' + db]);
+  assert.deepEqual(writes.map(w => [w.op, w.list]), expected);
+  const confirmed = writes.at(-1);
+  const notice = isNew ? writes[0] : confirmed;
+  assert.equal(confirmed.id, notice.id);
+  assert.ok(confirmed.data.OperationDate);
+  if (isNew) assert.notEqual(notice.data.OperationDate, confirmed.data.OperationDate);
+  const links = writes.slice(isNew ? 1 : 0, -1);
+  for (const link of links) assert.equal(link.data.KokokuID, String(notice.id));
+  return {notice, links};
+}
+
 for (const [kind, db, work, isNew] of [
   ['planned', 'KOKOKU', '', true], ['published', 'OP', '', false],
   ['planned', 'KOUJI', 'RESULT', true], ['planned', 'KOBO', 'ADDITION', false]
@@ -71,14 +88,12 @@ for (const [kind, db, work, isNew] of [
     ctx.persist(kind, item, links, isNew, { [`${kind}:30`]: file }, []);
     assert.match(message.textContent, /保存しました/, message.textContent);
     assert.deepEqual(uploads, [{ folder: '/test-storage/' + dir.slice(0, -1), name, file }]);
-    assert.deepEqual(writes.map(w => w.list), [`notices-${db}`, `links-${db}`, `links-${db}`]);
-    assert(writes.every(w => w.op === (isNew ? 'add' : 'update')));
-    assert.equal(writes[0].data.ListKind, kind);
+    const saved = savedWithLinks(writes, db, isNew, 2);
+    assert.equal(saved.notice.data.ListKind, kind);
     const assigned = name.replace(/\.pdf$/, '_3.pdf');
     for (const [i, expected] of [assigned, 'untouched.pdf'].entries()) {
       assert.equal(links[i].FileName, expected); assert.equal(links[i].URL, dir + expected);
-      assert.equal(writes[i + 1].data.FileName, expected); assert.equal(writes[i + 1].data.URL, dir + expected);
-      assert.equal(writes[i + 1].data.KokokuID, String(writes[0].id));
+      assert.equal(saved.links[i].data.FileName, expected); assert.equal(saved.links[i].data.URL, dir + expected);
     }
   });
 }
@@ -95,8 +110,7 @@ test('CSV mode does not call the SharePoint upload or list APIs', () => {
   assert.deepEqual(uploads, []); assert.deepEqual(writes, []);
 });
 
-test('再保存 after a suffixed PDF was uploaded resumes check-in on that file without a second upload', () => {
-  const { ctx, writes, message, retry } = harness('OP');
+function initRetryButton(ctx, message, retry) {
   // Use the real retry button created by start(); do not initialize unrelated page controls.
   const stop = new Error('retry button initialized');
   ctx.document.createElement = tag => { assert.equal(tag, 'button'); return retry; };
@@ -104,6 +118,44 @@ test('再保存 after a suffixed PDF was uploaded resumes check-in on that file 
   ctx.document.addEventListener = type => { assert.equal(type, 'change'); throw stop; };
   assert.throws(() => ctx.onload(), e => e === stop);
   assert.equal(retry.textContent, '再保存');
+}
+
+test('new notice reloads with an unconfirmed audit until its links and final update succeed', () => {
+  const { ctx, writes, message, retry } = harness('OP');
+  initRetryButton(ctx, message, retry);
+  const add = ctx.SP.add;
+  ctx.SP.add = (list, data, ok, fail) => {
+    if (list !== 'links-OP') return add(list, data, ok, fail);
+    ctx.SP.add = add;
+    fail({status: 503});
+  };
+  const item = { ID: '19', FiscalYear: 'R8', BidDate: 'R8.10.6' };
+  const link = { ID: '30', KokokuID: '19', Text: '米', FileName: 'notice.pdf', URL: 'R8/op/notice.pdf' };
+  ctx.state('planned').announcements.push(item);
+  ctx.persist('planned', item, [link], true, {}, []);
+  function readBack() {
+    // Another session sees server-generated Editor/Modified on every write, even a provisional add.
+    const reader = harness('OP').ctx;
+    const row = {ID: item.ID, Id: item.Id, EditorId: '9', EditorName: '管理者', Modified: '2026-12-25T01:02:03Z'};
+    for (const w of writes) if (w.list === 'notices-OP') Object.assign(row, w.data);
+    reader.SP.load = (list, cols, ok) => ok(list === 'notices-OP' ? [row] : []);
+    let result;
+    reader.DataService.load(data => { result = data.announcements[0]; }, assert.fail);
+    return [result.EditorId, result.EditorName, result.OperationDate, result.Modified];
+  }
+  assert.equal(retry.disabled, false);
+  assert.deepEqual(writes.map(w => w.list), ['notices-OP']);
+  assert.deepEqual(readBack(), ['', '', '', '']);
+  retry.onclick();
+  assert.match(message.textContent, /保存しました/);
+  savedWithLinks(writes, 'OP', true, 1);
+  assert.ok(item.OperationDate);
+  assert.deepEqual(readBack(), ['1', 'test', item.OperationDate, item.OperationDate]);
+});
+
+test('再保存 after a suffixed PDF was uploaded resumes check-in on that file without a second upload', () => {
+  const { ctx, writes, message, retry } = harness('OP');
+  initRetryButton(ctx, message, retry);
 
   const uploads = [], checks = [], serviceCalls = [];
   const name = 'notice.pdf', savedFileName = 'notice_3.pdf', folder = '/test-storage/R9/op';
@@ -125,9 +177,9 @@ test('再保存 after a suffixed PDF was uploaded resumes check-in on that file 
   retry.onclick();
   assert.deepEqual(serviceCalls, [name]); assert.deepEqual(uploads, [{ dir: folder, requested: name, selected: file }]);
   assert.deepEqual(checks, [folder + '/' + savedFileName]);
-  assert.deepEqual(writes.map(w => w.list), ['notices-OP', 'links-OP']);
+  const saved = savedWithLinks(writes, 'OP', true, 1);
   assert.equal(link.FileName, savedFileName); assert.equal(link.URL, 'R9/op/' + savedFileName);
-  assert.equal(writes[1].data.FileName, link.FileName); assert.equal(writes[1].data.URL, link.URL);
+  assert.equal(saved.links[0].data.FileName, link.FileName); assert.equal(saved.links[0].data.URL, link.URL);
   assert.equal(retry.disabled, true); assert.match(message.textContent, /保存しました/);
 });
 
@@ -176,8 +228,8 @@ for (const kind of ['planned', 'published']) {
     assert.deepEqual(probed, [dir + '/notice.pdf', dir + '/notice_3.pdf']);
     assert.deepEqual(added, [dir + '/notice_3.pdf']);
     assert.deepEqual([...files], [[dir + '/notice.pdf', 'old document'], [dir + '/notice_3.pdf', 'new document']]);
-    assert.deepEqual(writes.map(w => w.list), ['notices-OP', 'links-OP']);
-    assert.equal(writes[0].data.ListKind, kind); assert.equal(writes[1].data.KokokuID, String(writes[0].id));
-    assert.equal(writes[1].data.FileName, 'notice_3.pdf'); assert.equal(writes[1].data.URL, 'R9/op/notice_3.pdf');
+    const saved = savedWithLinks(writes, 'OP', true, 1);
+    assert.equal(saved.notice.data.ListKind, kind);
+    assert.equal(saved.links[0].data.FileName, 'notice_3.pdf'); assert.equal(saved.links[0].data.URL, 'R9/op/notice_3.pdf');
   });
 }

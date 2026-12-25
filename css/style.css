@@ -602,7 +602,7 @@ h1 {
 }
 
 .operation-date-column {
-  width: 135px;
+  width: 175px;
 }
 
 .status-column {
@@ -616,6 +616,10 @@ h1 {
 .id-cell,
 .operation-date-cell {
   white-space: nowrap;
+}
+
+.operation-date-cell {
+  font-variant-numeric: tabular-nums;
 }
 
 .order-controls {
