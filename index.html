@@ -6,7 +6,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>入札公告管理</title>
   <script src="js/theme.js?v=20261011-1"></script>
-  <link rel="stylesheet" href="css/style.css?v=20261225-4">
+  <link rel="stylesheet" href="css/style.css?v=20261225-5">
 </head>
 <body>
   <button id="theme-toggle" class="theme-toggle" type="button" aria-label="ダークモード" aria-pressed="false" title="ダークモードに切り替え">
@@ -230,24 +230,24 @@
     </section>
     <section class="workspace-section workspace-planned" aria-labelledby="planned-list-title">
       <header class="workspace-heading">
-        <span class="workspace-label">登録前の作業</span>
+        <div class="list-summary">
+          <span class="workspace-label">登録前の作業</span>
+          <span id="planned-record-count" class="record-count">0件</span>
+          <button id="export-planned-kokoku" type="button" class="button export-button admin-only-control hidden">予定CSV出力</button>
+          <button id="export-planned-links" type="button" class="button export-button admin-only-control hidden">予定リンクCSV出力</button>
+        </div>
         <h2 id="planned-list-title">公告予定リスト</h2>
         <p>新規公告や修正・結果など、本リストへの登録前の作業を確認します。</p>
       </header>
-    <section class="toolbar" aria-label="公告予定リストの検索">
-      <div class="toolbar-heading">
+      <section class="toolbar list-menu" aria-label="公告予定リストの検索">
         <button type="button" id="reset-planned-sort" class="button button-small button-secondary">元の表示順に戻す</button>
-        <span id="planned-record-count" class="record-count">0件</span>
-      </div>
-      <label for="planned-status-filter">状態</label>
-      <select id="planned-status-filter" data-list-filter="true"><option value="">すべて</option></select>
-      <label for="planned-garrison-filter">駐屯地</label>
-      <select id="planned-garrison-filter" data-list-filter="true"><option value="">すべて</option></select>
-      <label for="search-input">検索</label>
-      <input id="search-input" data-list-filter="true" type="text" placeholder="品名、駐屯地、区分で検索">
-       <button id="export-planned-kokoku" type="button" class="button export-button admin-only-control hidden">予定CSV出力</button>
-       <button id="export-planned-links" type="button" class="button export-button admin-only-control hidden">予定リンクCSV出力</button>
-    </section>
+        <label for="planned-status-filter">状態</label>
+        <select id="planned-status-filter" data-list-filter="true"><option value="">すべて</option></select>
+        <label for="planned-garrison-filter">駐屯地</label>
+        <select id="planned-garrison-filter" data-list-filter="true"><option value="">すべて</option></select>
+        <label for="search-input">検索</label>
+        <input id="search-input" data-list-filter="true" type="text" placeholder="品名、駐屯地、区分で検索">
+      </section>
 
     <div class="table-navigation" id="planned-table-navigation" aria-label="公告予定リストの横移動">
       <span class="table-navigation-hint">右側に隠れた列も表示できます。</span>
@@ -283,35 +283,35 @@
 
     <section class="workspace-section workspace-published" aria-labelledby="published-list-title">
       <header class="workspace-heading">
-        <span class="workspace-label">本リスト</span>
+        <div class="list-summary">
+          <span class="workspace-label">本リスト</span>
+          <span id="record-count" class="record-count">0件</span>
+          <button id="export-kokoku" type="button" class="button export-button admin-only-control hidden">公告CSV出力</button>
+          <button id="export-links" type="button" class="button export-button admin-only-control hidden">公告リンクCSV出力</button>
+          <button id="export-settings" type="button" class="button export-button admin-only-control hidden">設定CSV出力</button>
+          <button id="export-html" type="button" class="button export-button admin-only-control hidden">HTML出力</button>
+          <button id="export-update-zip" type="button" class="button export-button admin-only-control hidden">更新分ZIP（全DB）</button>
+          <button id="export-full-zip" type="button" class="button export-button admin-only-control hidden">全データZIP（全DB）</button>
+          <button id="show-deleted" type="button" class="button export-button admin-only-control hidden">削除一覧</button>
+        </div>
+        <p id="zip-message" class="form-message" role="status" aria-live="assertive"></p>
         <h2 id="published-list-title">公告リスト</h2>
         <p>本リストに登録された公告と掲載状況を確認します。</p>
       </header>
-    <section class="toolbar" aria-label="公告リストの操作">
-      <div class="toolbar-heading">
+      <section class="toolbar list-menu" aria-label="公告リストの操作">
         <button type="button" id="reset-published-sort" class="button button-small button-secondary">元の表示順に戻す</button>
-        <span id="record-count" class="record-count">0件</span>
+        <label for="published-status-filter">状態</label>
+        <select id="published-status-filter" data-list-filter="true"><option value="">すべて</option></select>
+        <label for="published-garrison-filter">駐屯地</label>
+        <select id="published-garrison-filter" data-list-filter="true"><option value="">すべて</option></select>
+        <label for="published-search">品名検索</label>
+        <input id="published-search" data-list-filter="true" type="text" placeholder="品名の一部を入力">
         <label class="due-filter" for="published-due-filter" title="入札日が本日以前（日本時間）で、掲載終了の確認対象と表示される公告だけを表示します。">
           <input id="published-due-filter" type="checkbox" data-list-filter="true" aria-controls="announcement-list">
           <span>掲載終了の確認対象のみ（<span id="published-due-count" aria-live="polite">0件</span>）</span>
         </label>
         <button id="preview-page" type="button" class="button preview-inline-button">公開ページプレビュー</button>
-      </div>
-      <label for="published-status-filter">状態</label>
-      <select id="published-status-filter" data-list-filter="true"><option value="">すべて</option></select>
-      <label for="published-garrison-filter">駐屯地</label>
-      <select id="published-garrison-filter" data-list-filter="true"><option value="">すべて</option></select>
-      <label for="published-search">品名検索</label>
-      <input id="published-search" data-list-filter="true" type="text" placeholder="品名の一部を入力">
-       <button id="export-kokoku" type="button" class="button export-button admin-only-control hidden">公告CSV出力</button>
-       <button id="export-links" type="button" class="button export-button admin-only-control hidden">公告リンクCSV出力</button>
-       <button id="export-settings" type="button" class="button export-button admin-only-control hidden">設定CSV出力</button>
-       <button id="export-html" type="button" class="button export-button admin-only-control hidden">HTML出力</button>
-       <button id="export-update-zip" type="button" class="button export-button admin-only-control hidden">更新分ZIP（全DB）</button>
-       <button id="export-full-zip" type="button" class="button export-button admin-only-control hidden">全データZIP（全DB）</button>
-       <button id="show-deleted" type="button" class="button export-button admin-only-control hidden">削除一覧</button>
-       <p id="zip-message" class="form-message" role="status" aria-live="assertive"></p>
-    </section>
+      </section>
 
     <div class="table-navigation" id="published-table-navigation" aria-label="公告リストの横移動">
       <span class="table-navigation-hint">入札日・備考が見えない場合は「右端へ」を押してください。</span>

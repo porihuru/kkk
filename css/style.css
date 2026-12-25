@@ -58,7 +58,8 @@
   [data-theme="dark"] .pdf-links-heading,
   [data-theme="dark"] .header-inner .admin-access h2 { color: #a0d7df; }
   [data-theme="dark"] a { color: #8ed5ee; }
-  [data-theme="dark"] .button-secondary { color: #a0d7df; background: #243943; border-color: #638d96; }
+  [data-theme="dark"] .button-secondary,
+  [data-theme="dark"] .toolbar .due-filter { color: #a0d7df; background: #243943; border-color: #638d96; }
   [data-theme="dark"] th { background: #274c57; }
   [data-theme="dark"] td,
   [data-theme="dark"] .table-wrap,
@@ -567,7 +568,8 @@ h1 {
   font: inherit;
 }
 
-.button-secondary {
+.button-secondary,
+.toolbar .due-filter {
   color: #315e67;
   background: #ffffff;
 }
@@ -666,18 +668,9 @@ h2 {
   font-size: 21px;
 }
 
-.record-count {
-  display: inline-block;
-  margin-left: 10px;
-  color: #607078;
-  font-size: 13px;
-}
-
 .preview-inline-button {
-  margin-left: 14px;
   padding: 6px 9px;
   font-size: 12px;
-  vertical-align: middle;
 }
 
 .toolbar label {
@@ -848,14 +841,9 @@ a {
 
 .due-notice { color: #9c411b; font-size: 12px; white-space: normal; }
 .toolbar .due-filter {
-  display: inline-block;
-  margin: 4px 0 4px 12px;
   padding: 5px 8px;
-  border: 1px solid #cc9467;
-  border-radius: 3px;
-  color: #873810;
-  background: #fff7ec;
-  white-space: nowrap;
+  border: 1px solid #315e67;
+  border-radius: 2px;
   cursor: pointer;
 }
 .due-filter input[type="checkbox"] {
@@ -865,11 +853,12 @@ a {
   margin: 0 4px 0 0;
   padding: 0;
   vertical-align: middle;
+  accent-color: #315e67;
   cursor: pointer;
 }
 .due-filter input:checked + span { font-weight: bold; }
 @media screen {
-  [data-theme="dark"] .toolbar .due-filter { color: #ffd4ab; background: #442e21; }
+  [data-theme="dark"] .due-filter input { accent-color: #a0d7df; }
 }
 .status-cell small { display: inline-block; white-space: normal; max-width: 180px; }
 
@@ -893,15 +882,9 @@ a {
   }
 
   .toolbar-heading,
-  .toolbar input {
+  .page-body > .toolbar input {
     display: block;
     width: 100%;
-  }
-
-  .toolbar label {
-    display: block;
-    margin-top: 18px;
-    margin-bottom: 6px;
   }
 
   .export-button {
@@ -1067,8 +1050,36 @@ a {
 }
 .workspace-heading p { margin: 6px 0 0; color: #465c69; font-size: 13px; line-height: 1.7; }
 .workspace-section > .toolbar { border-left: 0; padding: 16px 22px; }
-.workspace-section .toolbar-heading { width: auto; margin-right: 16px; }
-.workspace-section .record-count { margin-left: 0; font-size: 15px; font-weight: bold; }
+.list-summary { display: flex; align-items: center; flex-wrap: wrap; }
+.list-summary .workspace-label { margin-right: 10px; }
+.list-summary .export-button { white-space: nowrap; }
+.record-count { margin-right: auto; color: #465c69; font-weight: bold; }
+#zip-message:empty { min-height: 0; margin: 0; }
+
+/* Keep each list's filters together, regardless of record count or admin mode. */
+.list-menu {
+  display: flex;
+  align-items: center;
+  flex-wrap: nowrap;
+  white-space: nowrap;
+  overflow-x: auto;
+}
+.list-menu > * { flex: 0 0 auto; }
+.list-menu > button:first-child,
+.list-menu > select { margin-right: 12px; }
+.list-menu > .due-filter { margin: 0 12px; }
+.list-menu > input[type="text"] {
+  flex-shrink: 1;
+  width: 22%;
+  min-width: 160px;
+  padding: 6px 9px;
+}
+@media screen and (max-width: 1250px) {
+  .list-menu > button:first-child,
+  .list-menu > select { margin-right: 6px; }
+  .list-menu > label { margin-right: 4px; }
+  .list-menu > .due-filter { margin: 0 6px; }
+}
 .workspace-section > .table-wrap { margin: 0; border: 0; border-top: 1px solid #b8c7d2; border-radius: 0 0 8px 8px; }
 .page-body > .toolbar { margin-bottom: 32px; }
 
