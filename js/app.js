@@ -1919,9 +1919,19 @@
     return kind === "published" ? (item.Status === "公開待ち" && PublicationWorkflow.state(item) !== "掲載終了" ? "公開待ち" : PublicationWorkflow.state(item)) : item.Status;
   }
 
+  function orderedGarrisons(values) {
+    var options = byId("garrison-input").options;
+    var ordered = [], i, name;
+    for (i = 0; i < options.length; i += 1) {
+      name = options[i].value;
+      if (values.indexOf(name) >= 0) { ordered.push(name); }
+    }
+    // Keep legacy names no longer offered for registration filterable at the end.
+    return ordered.concat(values.filter(function (value) { return ordered.indexOf(value) < 0; }).sort());
+  }
+
   function refreshFilter(id, values) {
     var select = byId(id), selected = select.value;
-    values.sort();
     var keys = JSON.stringify(values);
     if (select._filterKeys !== keys) {
       select.options.length = 1;
@@ -1944,8 +1954,8 @@
         if (status && statuses.indexOf(status) < 0) { statuses.push(status); }
         if (item.Garrison && garrisons.indexOf(item.Garrison) < 0) { garrisons.push(item.Garrison); }
       });
-      var status = refreshFilter(kind + "-status-filter", statuses);
-      var garrison = refreshFilter(kind + "-garrison-filter", garrisons);
+      var status = refreshFilter(kind + "-status-filter", statuses.sort());
+      var garrison = refreshFilter(kind + "-garrison-filter", orderedGarrisons(garrisons));
       var keyword = byId(kind === "planned" ? "search-input" : "published-search").value.trim().toLowerCase();
       rows = rows.filter(function (item) {
         if ((status && listStatus(kind, item) !== status) || (garrison && item.Garrison !== garrison)) { return false; }

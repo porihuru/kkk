@@ -33,11 +33,13 @@ test('registration offers offices separately, with unique and correct physical P
   assert.equal(new Set(names.values()).size, places.length, 'identical notices in different locations must not share a generated name');
 });
 
-test('new offices pass actual save validation and the two management filters keep offices and garrisons distinct', () => {
+function managementApp() {
   const nodes = {};
   function node(id) {
-    return nodes[id] ||= { value: '', options: [{}], style: {}, add(v) { this.options.push(v); } };
+    return nodes[id] ||= { value: '', options: [{ value: '', text: 'すべて' }], style: {}, add(v) { this.options.push(v); } };
   }
+  const places = choices(read('index.html'), 'garrison-input');
+  node('garrison-input').options = ['', ...places].map(value => ({ value, text: value }));
   const rendered = {};
   const ctx = vm.createContext({ document: { getElementById: node }, DataService: {
     getCurrentUser: () => ({ id: '1', name: 'テスト' }), isSharePoint: () => false, operationMetadata: () => ({})
@@ -48,7 +50,36 @@ test('new offices pass actual save validation and the two management filters kee
     activeFiscalYear = 'R8'; clearForm = function () {}; renderList = global.draw;
     global.save = saveAnnouncement; global.filter = filterAnnouncements;
     global.publishedFixture = function () { allAnnouncements = plannedAnnouncements.slice(); };
+    global.setLists = function (plans, published) { plannedAnnouncements = plans; allAnnouncements = published; };
   `), ctx);
+  return { node, rendered, ctx, places };
+}
+
+test('each garrison filter follows registration order for its own current-year rows only', () => {
+  const { node, rendered, ctx, places } = managementApp();
+  const plans = ['函館地本', '帯広', '札幌', '帯広'];
+  const published = ['旧B', '旭川地本', '旧A', '旭川', '真駒内', '旭川'];
+  const rows = names => names.map((Garrison, i) => ({
+    Garrison, FiscalYear: 'R8', Status: i ? '公告登録' : '結果登録'
+  })).concat({ Garrison: '釧路', FiscalYear: 'R7' });
+  const labels = id => node(id).options.map(option => option.text);
+  ctx.setLists(rows(plans), rows(published));
+  ctx.filter();
+  assert.deepEqual(labels('planned-garrison-filter'), ['すべて', ...places.filter(p => plans.includes(p))]);
+  assert.deepEqual(labels('published-garrison-filter'), ['すべて', ...places.filter(p => published.includes(p)), '旧A', '旧B']);
+  assert.deepEqual(labels('planned-status-filter'), ['すべて', '公告登録', '結果登録']);
+  assert.deepEqual(rendered, { planned: plans, published });
+
+  node('published-garrison-filter').value = '旭川';
+  ctx.setLists([], rows([...published, '札幌']));
+  ctx.filter();
+  assert.deepEqual(labels('planned-garrison-filter'), ['すべて']);
+  assert.equal(node('published-garrison-filter').value, '旭川');
+  assert.deepEqual(rendered.published, ['旭川', '旭川']);
+});
+
+test('new offices pass actual save validation and the two management filters keep offices and garrisons distinct', () => {
+  const { node, rendered, ctx } = managementApp();
   for (const [id, value] of Object.entries({ 'category-input':'NEW','date-input':'R8.11.27',
     'status-input':'公告登録','link-text-input-1':'テスト','link-url-input-1':'R8/be/test.pdf' })) node(id).value = value;
   const locations = Object.keys({ ...existing, ...offices });
