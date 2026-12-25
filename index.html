@@ -6,7 +6,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>入札公告管理</title>
   <script src="js/theme.js?v=20261011-1"></script>
-  <link rel="stylesheet" href="css/style.css?v=20261225-1">
+  <link rel="stylesheet" href="css/style.css?v=20261225-2">
 </head>
 <body>
   <button id="theme-toggle" class="theme-toggle" type="button" aria-label="ダークモード" aria-pressed="false" title="ダークモードに切り替え">
@@ -291,6 +291,10 @@
       <div class="toolbar-heading">
         <button type="button" id="reset-published-sort" class="button button-small button-secondary">元の表示順に戻す</button>
         <span id="record-count" class="record-count">0件</span>
+        <label class="due-filter" for="published-due-filter" title="入札日が本日以前（日本時間）で、掲載終了の確認対象と表示される公告だけを表示します。">
+          <input id="published-due-filter" type="checkbox" data-list-filter="true" aria-controls="announcement-list">
+          <span>掲載終了の確認対象のみ（<span id="published-due-count" aria-live="polite">0件</span>）</span>
+        </label>
         <button id="preview-page" type="button" class="button preview-inline-button">公開ページプレビュー</button>
       </div>
       <label for="published-status-filter">状態</label>
@@ -377,7 +381,7 @@
   <script type="text/javascript" src="js/operation-history.js?v=20261009-3"></script>
   <script type="text/javascript" src="js/zip-preview.js?v=20261014-3"></script>
   <script type="text/javascript" src="js/calendar-picker.js?v=20261014-2"></script>
-  <script type="text/javascript" src="js/app.js?v=20261225-1"></script>
+  <script type="text/javascript" src="js/app.js?v=20261225-2"></script>
 </body>
 </html>
 

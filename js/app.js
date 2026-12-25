@@ -1035,8 +1035,13 @@
     }).map(function (entry) { return entry.item; });
   }
 
-  function renderList(kind, announcements) {
+  function dueFilterActive(kind) {
+    return kind === "published" && byId("published-due-filter").checked;
+  }
+
+  function renderList(kind, announcements, now) {
     var state = listState(kind);
+    var orderLocked = displayDateSort[kind] || dueFilterActive(kind);
     var listElement = byId(kind === "planned" ? "planned-announcement-list" : "announcement-list");
     var countElement = byId(kind === "planned" ? "planned-record-count" : "record-count");
     var canOperate;
@@ -1068,8 +1073,8 @@
         try { links = PublicationWorkflow.candidate([announcements[i]], links, DataService.getPublicationConfig(itemFiscalYear(announcements[i])).endedUrl).links; } catch (error) { links = []; }
       }
       categoryClass = announcements[i].Category === "NEW" ? "category" : "category category-change";
-      upDisabled = i === 0 || displayDateSort[kind] ? " disabled" : "";
-      downDisabled = i === announcements.length - 1 || displayDateSort[kind] ? " disabled" : "";
+      upDisabled = i === 0 || orderLocked ? " disabled" : "";
+      downDisabled = i === announcements.length - 1 || orderLocked ? " disabled" : "";
       html.push("<tr>");
       html.push("<td class=\"id-cell\">");
       if (adminActive && !announcements[i]._virtualResult) {
@@ -1114,7 +1119,7 @@
       statusText = listStatus(kind, announcements[i]);
       html.push('<td class="status-cell">' + (kind === "published" && statusText === "公開待ち" ? '<strong style="color:#e53935;font-weight:700;">' + escapeHtml(statusText) + '</strong>' : escapeHtml(statusText)));
       if (kind === "published" && announcements[i].Status === "公開待ち" && PublicationWorkflow.state(announcements[i]) === "掲載終了") { html.push('<br><small><strong style="color:#e53935;font-weight:700;">ZIP未作成</strong></small>'); }
-      if (kind === "published" && PublicationWorkflow.due(announcements[i])) { html.push('<br><strong class="due-notice">掲載終了の確認対象</strong>'); }
+      if (kind === "published" && PublicationWorkflow.due(announcements[i], now)) { html.push('<br><strong class="due-notice">掲載終了の確認対象</strong>'); }
       html.push('</td>');
       html.push("<td><span class=\"" + categoryClass + "\">" + escapeHtml(announcements[i].Category) + "</span></td>");
       html.push("<td class=\"garrison-cell\">" + escapeHtml(announcements[i].Garrison) + "</td>");
@@ -1823,7 +1828,7 @@
   function moveAnnouncementOrder() {
     if (workflowBusy || pendingSave) { return; }
     var kind = this.getAttribute("data-list") || "planned";
-    if (displayDateSort[kind]) { byId("form-message").textContent = "並び順を編集する場合は、元の表示順に戻してください。"; return; }
+    if (displayDateSort[kind] || dueFilterActive(kind)) { byId("form-message").textContent = "並び順を編集する場合は、元の表示順に戻してください。"; return; }
     var state = listState(kind);
     var id = this.getAttribute("data-id");
     var index = -1;
@@ -1891,6 +1896,8 @@
   }
 
   function filterAnnouncements() {
+    // Use one instant for the count, extraction and row labels across Japan midnight.
+    var now = new Date();
     syncVirtualResultWork();
     ["planned", "published"].forEach(function (kind) {
       var state = listState(kind), statuses = [], garrisons = [];
@@ -1903,14 +1910,20 @@
       var status = refreshFilter(kind + "-status-filter", statuses);
       var garrison = refreshFilter(kind + "-garrison-filter", garrisons);
       var keyword = byId(kind === "planned" ? "search-input" : "published-search").value.trim().toLowerCase();
-      renderList(kind, rows.filter(function (item) {
+      rows = rows.filter(function (item) {
         if ((status && listStatus(kind, item) !== status) || (garrison && item.Garrison !== garrison)) { return false; }
         if (!keyword) { return true; }
         var links = linksFor(item.ID, state.links);
         if (kind === "planned" && isAdditionWork(item)) { links = links.concat(linksFor(item.SourceAnnouncementID, allLinks)); }
         var words = kind === "planned" ? [item.Category, item.Garrison, item.BidDate, item.Remarks] : [];
         return words.concat(links.map(function (link) { return link.Text; })).join(" ").toLowerCase().indexOf(keyword) >= 0;
-      }));
+      });
+      if (kind === "published") {
+        var dueRows = rows.filter(function (item) { return PublicationWorkflow.due(item, now); });
+        byId("published-due-count").textContent = dueRows.length + "件";
+        if (dueFilterActive(kind)) { rows = dueRows; }
+      }
+      renderList(kind, rows, now);
     });
     refreshTableNavigation();
   }
@@ -2345,6 +2358,7 @@
   }
 
   function clearListView(kind) {
+    if (kind === "published") { byId("published-due-filter").checked = false; }
     byId(kind + "-status-filter").value = "";
     byId(kind + "-garrison-filter").value = "";
     byId(kind === "planned" ? "search-input" : "published-search").value = "";
@@ -2580,6 +2594,7 @@
       byId(kind + "-garrison-filter").onchange = filterAnnouncements;
       byId(kind === "planned" ? "search-input" : "published-search").oninput = filterAnnouncements;
     });
+    byId("published-due-filter").onchange = filterAnnouncements;
     byId("announcement-form").onsubmit = saveAnnouncement;
     byId("cancel-edit").onclick = clearForm;
     byId("export-kokoku").onclick = exportAnnouncements;

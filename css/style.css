@@ -831,6 +831,30 @@ a {
 }
 
 .due-notice { color: #9c411b; font-size: 12px; white-space: normal; }
+.toolbar .due-filter {
+  display: inline-block;
+  margin: 4px 0 4px 12px;
+  padding: 5px 8px;
+  border: 1px solid #cc9467;
+  border-radius: 3px;
+  color: #873810;
+  background: #fff7ec;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.due-filter input[type="checkbox"] {
+  display: inline-block;
+  width: 16px;
+  height: 16px;
+  margin: 0 4px 0 0;
+  padding: 0;
+  vertical-align: middle;
+  cursor: pointer;
+}
+.due-filter input:checked + span { font-weight: bold; }
+@media screen {
+  [data-theme="dark"] .toolbar .due-filter { color: #ffd4ab; background: #442e21; }
+}
 .status-cell small { display: inline-block; white-space: normal; max-width: 180px; }
 
 @media screen and (max-width: 640px) {
